@@ -13,6 +13,7 @@ using Avalonia.Media;
 using Avalonia.Media.Imaging;
 using Avalonia.Platform;
 using ComUI.Sdk;
+using ComUI.Plugin.Cloud3D.Workbench;
 using OpenTK.Mathematics;
 
 namespace ComUI.Plugin.Cloud3D;
@@ -21,32 +22,16 @@ namespace ComUI.Plugin.Cloud3D;
 /// 3D 点云查看器（M5 多实体）：四元数翻滚相机（左键旋转/滚轮缩放/右键平移/Ctrl+左键拾取与框选）。
 /// 按 Id 管理多个点云实体（同 Id 重发=更新），分块渐进上传、交互抽稀、XYZ 指示器；
 /// 点云树侧边栏通过 CloudsChanged/GetCloudInfos/SetCloudVisible/RemoveCloud 驱动。
+/// D3c 单账本化：实体账本=<see cref="Document"/>（WorkbenchDocument.Entities）单一来源——
+/// 实体=EntityView（帧+样式+变换+选区），上传游标/精确边界等渲染管线状态在 View 侧
+/// （_uploadCursor），一切变更经命令 Apply 或 Notify 事件供能（Document.Changed → 渲染映射表/树刷新）。
 /// </summary>
-public sealed class Cloud3DView : UserControl, IDisposable, IPanelParamsProvider
+public sealed partial class Cloud3DView : UserControl, IDisposable, IPanelParamsProvider,
+    ICloudWorkbench, IRenderBridge, ICloudWorkbenchView
 {
     private static readonly Brush Dim = new SolidColorBrush(Color.FromRgb(0x9D, 0x9D, 0x9D));
 
     private const string SelfId = "ui.cloud3d.view";
-
-    internal sealed class CloudData
-    {
-        public required string Id;
-        public required float[] Pts;
-        public byte[]? Col;
-        public byte[] Sel = Array.Empty<byte>();
-        public int Count;
-        public int Loaded;
-        public int SelCount;
-        public Vector3 BoundsMin, BoundsMax;
-        public string? Source;
-        public int ColorMode = 1;
-        public float PointSize = 3f;
-        public Vector3 SingleColor = new(0.7f, 0.75f, 0.8f);
-        public double[] Xform = { 1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1 };   // 行主序 4x4（末列平移）
-        public bool Locked;   // 锁定：不可删除/改名，切数据源保留（数据树锁徽标切换）
-        public float[]? Normals;   // 逐点法线（SoA，渲染器持有显存副本；同 Id 重发后自动重传）
-        public float? ColorMin, ColorMax;   // 伪彩色带域覆盖（null=包围盒；重发保留）
-    }
 
     /// <summary>点云树展示用快照。</summary>
     public readonly record struct CloudInfo(string Id, int Count, int Loaded, bool Visible, int SelCount,
@@ -58,30 +43,13 @@ public sealed class Cloud3DView : UserControl, IDisposable, IPanelParamsProvider
     private readonly IPluginContext? _ctx;   // 快照开动态文档页用（embed/测试场景可空）
     private readonly Image _image = new() { Stretch = Stretch.None, HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top };
     private readonly Border _viewArea;
-    private readonly ComboBox _projCombo = new() { Classes = { "input" }, MinWidth = 96 };
-    private readonly ComboBox _presetCombo = new() { Classes = { "input" }, MinWidth = 96 };
-    private readonly TextBox _strideBox = new() { Classes = { "input" }, MinWidth = 56, Text = "1" };
-    /// <summary>切片带（轴可选）：上/下限 TextBox 空文本=关闭切片。</summary>
-    private readonly TextBox _clipLoBox = new() { Classes = { "input" }, MinWidth = 56 };
-    private readonly TextBox _clipHiBox = new() { Classes = { "input" }, MinWidth = 56 };
-    private readonly TextBox _rangeLoBox = new() { Classes = { "input" }, MinWidth = 56 };
-    private readonly TextBox _rangeHiBox = new() { Classes = { "input" }, MinWidth = 56 };
-    private readonly Avalonia.Controls.Slider _lightSlider = new()
-    {
-        Minimum = 0.2, Maximum = 1.0, Value = 1.0, TickFrequency = 0.05, MinWidth = 96,
-    };
-    private readonly ComboBox _clipAxisCombo = new() { Classes = { "input" }, MinWidth = 56 };   // 0=X 1=Y(高度) 2=Z
+    private readonly CloudParamsPanelController _params;   // 参数面板控制器（B3 第二刀：属性面板全套迁出，锚点 1:1）
     /// <summary>远裁剪（截断）距离：0=自动（dist*100），正数=固定 far，放大时可避免远处点云被截掉。</summary>
     private float _farClip;
-    private readonly TextBox _farClipBox = new() { Classes = { "input" }, MinWidth = 56, Text = "0" };
     private readonly TextBlock _cloudInfo = new() { FontSize = 12, Foreground = Dim, TextWrapping = TextWrapping.Wrap, FontFamily = new Avalonia.Media.FontFamily("Cascadia Mono, Consolas, monospace") };
     private readonly TextBlock _pickInfo = new() { FontSize = 12, Foreground = Dim, TextWrapping = TextWrapping.Wrap, Text = "无（Ctrl+左键单击拾取）", FontFamily = new Avalonia.Media.FontFamily("Cascadia Mono, Consolas, monospace") };
     private readonly TextBlock _selInfo = new() { FontSize = 12, Foreground = Dim, TextWrapping = TextWrapping.Wrap, Text = "无（Ctrl+左键拖拽框选）", FontFamily = new Avalonia.Media.FontFamily("Cascadia Mono, Consolas, monospace") };
-    /// <summary>「实体统计」分段文本（工作实体 count/loaded/selCount/包围盒），事件驱动刷新（UpdateStatsText）。</summary>
-    private readonly TextBlock _statsInfo = new() { FontSize = 12, Foreground = Dim, TextWrapping = TextWrapping.Wrap, Text = "未选中点云实体", FontFamily = new Avalonia.Media.FontFamily("Cascadia Mono, Consolas, monospace") };
     private readonly StackPanel _paramsContent;
-    private Vector3 _defaultSingle = new(0.7f, 0.75f, 0.8f);   // 新点云单色默认（历史约定色）
-
     // 覆盖层：框选橡皮筋 + 拾取标记（不参与命中测试）
     private readonly Canvas _overlay = new() { IsHitTestVisible = false };
     private readonly Rectangle _rubber = new()
@@ -112,9 +80,7 @@ public sealed class Cloud3DView : UserControl, IDisposable, IPanelParamsProvider
 
     private IDisposable? _busSub;
     private IDisposable? _busSubRemove;
-    private string _sourceTopic = CloudPayload.TopicMerged;   // 当前订阅的数据源主题（可切换）
-    private readonly ComboBox _sourceCombo = new() { Classes = { "input" }, MinWidth = 150 };
-    private bool _refreshingSource;                           // 下拉重填期间的选中噪声抑制
+    private string _sourceTopic = CloudPayload.TopicMerged;   // 当前订阅的数据源主题（可切换；面板下拉归 CloudParamsPanelController）
     private WriteableBitmap? _wb;
     private byte[] _frame = Array.Empty<byte>();
     private bool _hasColors;
@@ -128,10 +94,11 @@ public sealed class Cloud3DView : UserControl, IDisposable, IPanelParamsProvider
     // 沿视线的推进量（穿行）：>0 相机持续朝 fwd 前进、可越过中心到背面；_dist 只作为初始适配基准不再随滚轮变。
     private double _travel;
 
-    // 多实体点云（数组来自总线载荷，约定不可变，不克隆）
+    // 多实体点云（D3c 单账本：实体集=Document.Entities；本字典仅为渐进上传游标——渲染管线状态，非账本：
+    // 键随文档增删/改名同步，值=已揭示点数（后台 worker 未就绪时累进、就绪后跳进的现行为），无键=全量）
     private const long InteractCap = 5_000_000;       // 交互时渲染点数上限（定案约 500 万）
     private const int UploadChunkPoints = 2_000_000;  // 分块上传每块点数
-    private readonly Dictionary<string, CloudData> _clouds = new();
+    private readonly Dictionary<string, int> _uploadCursor = new();
     private string? _pickedCloud;
     private int _pickedIndex = -1;
     private int _stride = 1;                          // 用户抽稀间隔
@@ -144,7 +111,7 @@ public sealed class Cloud3DView : UserControl, IDisposable, IPanelParamsProvider
     private Point? _pickStart;
 
     // ==================== 工具（CloudCompare 风格：提取/剔除/距离量测/算子调用） ====================
-    private readonly CloudToolOps _tools = new();
+    private readonly CloudToolRunner _toolRunner;    // 工具执行器（B4 第三刀：工具体/对话框编排/算子直调；构造吃 ICloudWorkbenchView）
     private bool _measureMode;                        // 距离量测模式：连续两次拾取 = 一条量测
     private (string Cloud, int Index)? _measureFirst; // 量测第一点（待第二点）
     private Button? _measureBtn;                      // 量测模式按钮（激活高亮）
@@ -162,7 +129,6 @@ public sealed class Cloud3DView : UserControl, IDisposable, IPanelParamsProvider
     private readonly TextBlock _measureInfo = new() { FontSize = 11.5, Foreground = Dim, TextWrapping = TextWrapping.Wrap, FontFamily = new Avalonia.Media.FontFamily("Cascadia Mono, Consolas, monospace") };
     private readonly TextBlock _pickHistoryInfo = new() { FontSize = 11.5, Foreground = Dim, TextWrapping = TextWrapping.Wrap, Text = "无（拾取命中自动记录）" };
     private (double x, double y, double z, double w, double h)? _lastSelBounds;   // 最近框选的世界包围盒（ROI 类参数预填）
-    private int _toolSeq;                             // 工具产出实体序号
     private static readonly Brush MeasureBrush = new SolidColorBrush(Color.FromRgb(0xFF, 0xD6, 0x0A));
     private static readonly Brush PolyBrush = new SolidColorBrush(Color.FromRgb(0xBF, 0x5A, 0xF2));
     private static readonly Brush RegistBrush = new SolidColorBrush(Color.FromRgb(0xFF, 0x26, 0xFF));
@@ -181,34 +147,10 @@ public sealed class Cloud3DView : UserControl, IDisposable, IPanelParamsProvider
         IsVisible = false,
     };
     private Border? _helpOverlay;                     // 快捷键帮助浮层（? 键开关）
-    private Button? _toolOpsBtn;                      // 算子菜单按钮（Q 键定位用）
-    private readonly CloudUndo _undo = new();         // Undo/Redo 栈（通用撤销：删除/新建/变换/合并）
+    private CloudToolbarController? _toolbarController;  // 工具条控制器（V3 拆刀：分组渲染/拖拽/右键菜单/持久化）
     private string? _settingsPath;                    // config/cloud3d_view.json（视图设置持久化）
     private readonly List<(double X, double Y, double Z)> _pickHistory = new();
     private const int PickHistoryMax = 50;
-    private static readonly System.Collections.Generic.Dictionary<string, CloudAction> IconAction = new()
-    {
-        ["extract"] = CloudAction.ExtractInside,
-        ["crop"] = CloudAction.ExtractOutside,
-        ["boxcrop"] = CloudAction.BoxCrop,
-        ["polygon"] = CloudAction.PolyToggle,
-        ["measure"] = CloudAction.MeasureToggle,
-        ["clear"] = CloudAction.SelectClear,
-        ["copy"] = CloudAction.CopyMeasurements,
-        ["regist"] = CloudAction.RegistToggle,
-        ["random"] = CloudAction.RandomSample,
-        ["outlier"] = CloudAction.OutlierFilter,
-        ["clip"] = CloudAction.PlaneSplit,
-        ["merge"] = CloudAction.Merge,
-        ["transform"] = CloudAction.Transform,
-        ["normal"] = CloudAction.Normals,
-        ["heightmap"] = CloudAction.HeightMap,
-        ["import"] = CloudAction.Import,
-        ["export"] = CloudAction.Export,
-        ["operator"] = CloudAction.OperatorMenu,
-        ["focus"] = CloudAction.FocusEntity,
-        ["lockpitch"] = CloudAction.LockPitchToggle,
-    };
     private const double PointSizeStep = 0.5;
     private readonly Polyline _polyPreview = new()    // 多边形预览线（overlay 层，随加点更新）
     {
@@ -218,14 +160,6 @@ public sealed class Cloud3DView : UserControl, IDisposable, IPanelParamsProvider
     private bool _lockPitch;                          // 锁定竖直轴旋转：orbit 只绕世界竖直轴水平转（俯视巡检）
     private Button? _lockPitchBtn;
 
-    // 工具条分组：组可拖动重排（对齐算子库栏目头拖拽架构），tool_groups.json 持久化
-    private readonly List<string> _groupOrder = new()
-        { "视图", "选取", "量测", "配准", "处理", "文件", "算子" };
-    private string? _orderPath;
-    private string? _dragGroup;                       // 拖拽中的组名
-    private int _dragStartIndex = -1;                 // 拖拽起始组索引
-    private readonly System.Collections.Generic.HashSet<string> _hiddenGroups = new();   // 右键菜单隐藏的组
-
     // 点对配准：两片点云交替拾取对应点对（≥3 对）→ Horn 刚体变换粗配准 → 衔接 ICP 算子精配
     private bool _registMode;
     private Button? _registBtn;                        // 配准模式按钮（激活高亮）
@@ -234,37 +168,18 @@ public sealed class Cloud3DView : UserControl, IDisposable, IPanelParamsProvider
     private readonly List<((string Cloud, int Index) Moving, (string Cloud, int Index) Ref)> _registPairs = new();
     private readonly Canvas _registLayer = new() { IsHitTestVisible = false };   // 配对线（洋红）
 
+    /// <summary>工作台文档（D3c 单账本）：View 构造创建，实体集=唯一实体账本（树序=插入序）；
+    /// 一切实体变更经命令 Apply（可撤销/派生）或 Notify（不可撤销视图级直改）发出 Changed。</summary>
+    public WorkbenchDocument Document { get; } = new WorkbenchDocument();
+
+    /// <summary>实体已揭示（渐进上传已可见）点数：上传游标读数；无游标=全量（Frame.Count）。
+    /// 渲染管线状态（蓝图 §3.4 外——上传动画不入文档语义）。</summary>
+    private int LoadedOf(EntityView e) => _uploadCursor.TryGetValue(e.Id, out var v) ? v : e.Frame.Count;
+
     /// <summary>点云集合变化（新增/上传完成/删除/显隐）——点云树订阅刷新。</summary>
     public event Action? CloudsChanged;
 
-    // ==================== 数据源切换 ====================
-
-    /// <summary>重填数据源下拉：总线上最新载荷为点云的主题（排除 cloud/removed 控制主题），当前源必在列。</summary>
-    private void RefreshSourceTopics()
-    {
-        _refreshingSource = true;
-        try
-        {
-            _sourceCombo.Items.Clear();
-            var topics = _bus.GetTopics()
-                .Where(t => t.LatestType == nameof(CloudPayload) && t.Topic != CloudPayload.TopicRemoved)
-                .Select(t => t.Topic)
-                .Distinct()
-                .ToList();
-            if (!topics.Contains(_sourceTopic)) topics.Insert(0, _sourceTopic);
-            if (!topics.Contains(CloudPayload.TopicMerged)) topics.Insert(0, CloudPayload.TopicMerged);
-            foreach (var t in topics) _sourceCombo.Items.Add(t);
-            _sourceCombo.SelectedItem = _sourceTopic;
-        }
-        finally { _refreshingSource = false; }
-    }
-
-    private void OnSourceSelected(object? sender, SelectionChangedEventArgs e)
-    {
-        if (_refreshingSource) return;
-        if (_sourceCombo.SelectedItem is not string topic || topic == _sourceTopic) return;
-        SwitchSource(topic);
-    }
+    // ==================== 数据源切换（退订/清空/重订在 View；下拉重填归 CloudParamsPanelController） ====================
 
     /// <summary>切换数据源：退订旧主题 → 清空未锁定实体（锁定的保留——用户拍板）→ 订阅新主题
     /// （总线保留帧自动送达，有数据立即显示）。cloud/removed 控制订阅不受影响。</summary>
@@ -273,8 +188,8 @@ public sealed class Cloud3DView : UserControl, IDisposable, IPanelParamsProvider
         if (topic == _sourceTopic) return;
         _sourceTopic = topic;
         _busSub?.Dispose();
-        int kept = _clouds.Values.Count(c => c.Locked);
-        foreach (var id in _clouds.Values.Where(c => !c.Locked).Select(c => c.Id).ToList())
+        int kept = Document.Entities.Count(e => e.Style.Locked);
+        foreach (var id in Document.Entities.Where(e => !e.Style.Locked).Select(e => e.Id).ToList())
             RemoveCloud(id);
         _busSub = _bus.Subscribe<CloudPayload>(topic,
             p => SetCloud(p.Count, p.Points, p.ColorsRgb, p.Source, p.Id), uiThread: true);
@@ -295,11 +210,12 @@ public sealed class Cloud3DView : UserControl, IDisposable, IPanelParamsProvider
             _ctx.SetStatus("无点云可快照");
             return;
         }
-        var ents = _clouds.Values
-            .Where(c => _renderer.IsVisible(c.Id) && c.Loaded > 0)
-            .Select(c => new CloudSnapshotView.SnapEntity(
-                c.Id, c.Pts, c.Col, Math.Min(c.Loaded, c.Count),
-                c.BoundsMin, c.BoundsMax, c.ColorMode, c.PointSize, c.SingleColor, (double[])c.Xform.Clone()))
+        var ents = Document.Entities
+            .Where(e => _renderer.IsVisible(e.Id) && LoadedOf(e) > 0)
+            .Select(e => new CloudSnapshotView.SnapEntity(
+                e.Id, e.Frame.Xyz, e.Frame.ColorRgb, Math.Min(LoadedOf(e), e.Frame.Count),
+                e.Frame.Bounds.Min, e.Frame.Bounds.Max, e.Style.ColorMode, e.Style.PointSize, e.Style.SingleColor,
+                (double[])e.Transform.Clone()))
             .ToList();
         if (ents.Count == 0)
         {
@@ -311,7 +227,7 @@ public sealed class Cloud3DView : UserControl, IDisposable, IPanelParamsProvider
         SnapshotCreated?.Invoke(snap);
     }
 
-    private bool HasCloud => _clouds.Count > 0;
+    private bool HasCloud => Document.Entities.Count > 0;
 
     private readonly bool _embed;
 
@@ -320,7 +236,6 @@ public sealed class Cloud3DView : UserControl, IDisposable, IPanelParamsProvider
         _bus = bus;
         _ctx = ctx;
         _renderer = new GlCloudRenderer(allowBackgroundWorker: !embed);   // 内嵌预览禁后台 worker（多 worker GL 上下文互卡死锁）
-        _renderer.UploadCompleted += OnUploadCompleted;   // 后台 worker 线程触发，回调内部转 UI 线程
         Background = new SolidColorBrush(Color.FromRgb(0x1E, 0x1E, 0x20));
         Focusable = true;
         if (embed)
@@ -329,91 +244,37 @@ public sealed class Cloud3DView : UserControl, IDisposable, IPanelParamsProvider
             _embed = true;
         }
 
-        _projCombo.Items.Add("透视投影");
-        _projCombo.Items.Add("正交投影");
-        _projCombo.SelectedIndex = 0;
-        _projCombo.SelectionChanged += (_, _) =>
-        {
-            if (_settingsPath is not null) SaveViewSettings();   // 投影直改（含组合框）同步持久化
-            Draw();
-        };
+        // 参数面板控制器（B3 第二刀 / B4 收敛）：属性面板控件树与提交逻辑在 CloudParamsPanelController（锚点 1:1）；
+        // 构造收敛为 ICloudWorkbenchView 过渡面（22 委托长参消除）——渲染器操作与共享状态（选区/量测/拾取
+        // 历史/源主题/抽稀/截断/锁俯仰）经 View 过渡面读写（D2/D3 数据层接管后收缩为 ICloudWorkbench）
+        _params = new CloudParamsPanelController(this, bus, this);
 
-        foreach (var name in new[] { "等轴", "前", "后", "左", "右", "上", "下" })
-            _presetCombo.Items.Add(name);
-        _presetCombo.SelectedIndex = 0;
-        _presetCombo.SelectionChanged += (_, _) => ApplyPreset(_presetCombo.SelectedIndex);
+        // 工具执行器（B4 第三刀）：提取/剔除/盒裁剪/变换/…/算子直调执行体迁入 CloudToolRunner（方法名锚点 1:1）
+        _toolRunner = new CloudToolRunner(this);
 
-        HookCommit(_strideBox,
-            v =>
-            {
-                int n = (int)Math.Round(v);
-                if (n < 1 || n > 1000) return false;
-                _stride = n;
-                Draw();
-                SaveViewSettings();
-                return true;
-            },
-            () => _stride.ToString());
-
-        HookCommit(_farClipBox,
-            v =>
-            {
-                if (v < 0 || v > 1e9) return false;
-                _farClip = (float)v;
-                SaveViewSettings();
-                Draw();
-                return true;
-            },
-            () => _farClip.ToString("0.##"));
-
-        var resetBtn = new Button { Classes = { "ghost" }, Content = "重置视角", MinWidth = 76 };
-        resetBtn.Click += (_, _) => ResetView();
-        var clearBtn = new Button { Classes = { "ghost" }, Content = "清空选区", MinWidth = 76 };
-        clearBtn.Click += (_, _) => { _pickedCloud = null; _pickedIndex = -1; ClearSelection(); Draw(); };
-        var clearRangeBtn = new Button { Classes = { "ghost" }, Content = "清除色带域", MinWidth = 76 };
-        clearRangeBtn.Click += (_, _) =>
-        {
-            _rangeLoBox.Text = "";
-            _rangeHiBox.Text = "";
-            ApplyColorRange();
-        };
-        HookCommit(_rangeLoBox, v => { ApplyColorRange(); return true; }, () => _rangeLoBox.Text ?? "");
-        HookCommit(_rangeHiBox, v => { ApplyColorRange(); return true; }, () => _rangeHiBox.Text ?? "");
-        var clearClipBtn = new Button { Classes = { "ghost" }, Content = "清除切片", MinWidth = 76 };
-        clearClipBtn.Click += (_, _) =>
-        {
-            _clipLoBox.Text = "";
-            _clipHiBox.Text = "";
-            _renderer.SetZClip(ClipAxis, null, null);
-            Draw();
-        };
-        _clipAxisCombo.Items.Add("X");
-        _clipAxisCombo.Items.Add("Y (高度)");
-        _clipAxisCombo.Items.Add("Z");
-        _clipAxisCombo.SelectedIndex = 1;   // 默认高度轴
-        _lightSlider.ValueChanged += (_, e) => { _renderer.SetLightStrength((float)e.NewValue); Draw(); };
-        _clipAxisCombo.SelectionChanged += (_, _) => ApplyZClip();   // 轴切换即按新轴重应用切片带
-        HookCommit(_clipLoBox, v => { ApplyZClip(); return true; }, () => _clipLoBox.Text ?? "");
-        HookCommit(_clipHiBox, v => { ApplyZClip(); return true; }, () => _clipHiBox.Text ?? "");
+        // D3a 命令接线 → D3c 单账本化：一切实体变更（命令 Do 或 Notify 直改）→ Changed 事件统一
+        // 供能渲染（映射表分派桥操作）与树/统计刷新（OnDocumentChanged 内广播 CloudsChanged）。
+        Document.Changed += OnDocumentChanged;
+        // D3b 渲染路径切换：渲染唯一链=Do/Notify→Changed→映射表→桥（RenderMapper 接线于事件订阅之后
+        // ——分派于 OnDocumentChanged 尾段调用）。渲染器零直调余量（D3b 命令路径 + D3c 非命令路径全收编）。
+        RenderMapper = new DocumentRenderMapper(Document, this);
 
         // 数据源下拉的初始化移到属性面板构建处（数据源已迁入右侧属性面板）
-        _paramsContent = BuildParams(resetBtn, clearBtn, clearRangeBtn, clearClipBtn, !_embed && ctx is not null);
+        _paramsContent = _params.BuildParams(!_embed && ctx is not null, _selInfo, _cloudInfo, _pickInfo, _measureInfo, _pickHistoryInfo);
 
         // 「实体统计」事件驱动刷新：实体增删/上传完成/变换/提取剔除（CloudsChanged）触发重算（禁每帧重算）
-        CloudsChanged += UpdateStatsText;
+        CloudsChanged += () => _params.UpdateStatsText();
 
         // 工具栏（Apple：无填充、底边 hairline 分隔、图标统一底座）
-        // 工具条分组持久化路径（仓库根/config/tool_groups.json）
-        if (ctx is not null)
-        {
-            try
-            {
-                // 仓库根 config/（曾手工 BaseDirectory 上推 5 级，3 级时写错目录——现走 Sdk.AppPaths 结构性根治）
-                _orderPath = System.IO.Path.Combine(ComUI.Sdk.AppPaths.ConfigDir, "tool_groups.json");
-                LoadToolOrder();
-            }
-            catch (Exception ex) { _ctx?.SetStatus($"工具条分组配置加载失败：{ex.Message}"); }
-        }
+        // 工具条控制器（V3 拆刀）：分组渲染/拖拽/右键菜单/tool_groups.json 持久化迁入 CloudToolbarController；
+        // 路径经 Sdk.AppPaths.ConfigDir（曾手工 BaseDirectory 上推 5 级，3 级时写错目录——结构性根治）
+        _toolbarController = new CloudToolbarController(
+            this,
+            GroupFactories,
+            OpenOperatorMenu,
+            ApplyToolButtonState,
+            ctx is not null ? System.IO.Path.Combine(ComUI.Sdk.AppPaths.ConfigDir, "tool_groups.json") : null);
+        _toolbarController.LoadToolOrder();
 
         // 视图设置持久化路径 + 加载（抽稀/截断/切片/色带域/投影/锁定轴）
         if (ctx is not null && _settingsPath is null)
@@ -425,22 +286,7 @@ public sealed class Cloud3DView : UserControl, IDisposable, IPanelParamsProvider
                 var vs = CloudViewSettings.Load(_settingsPath);
                 _stride = vs.Stride;
                 _farClip = (float)vs.FarClip;
-                _farClipBox.Text = vs.FarClip.ToString("F1", CultureInfo.InvariantCulture);
-                _strideBox.Text = vs.Stride.ToString(CultureInfo.InvariantCulture);
-                _clipAxisCombo.SelectedIndex = vs.ClipAxis;
-                if (vs.ClipLo is not null && vs.ClipHi is not null)
-                {
-                    _clipLoBox.Text = vs.ClipLo.Value.ToString("F3", CultureInfo.InvariantCulture);
-                    _clipHiBox.Text = vs.ClipHi.Value.ToString("F3", CultureInfo.InvariantCulture);
-                    _renderer.SetZClip(vs.ClipAxis, (float)vs.ClipLo, (float)vs.ClipHi);
-                }
-                if (vs.ColorMin is not null && vs.ColorMax is not null)
-                {
-                    _rangeLoBox.Text = vs.ColorMin.Value.ToString("F3", CultureInfo.InvariantCulture);
-                    _rangeHiBox.Text = vs.ColorMax.Value.ToString("F3", CultureInfo.InvariantCulture);
-                }
-                _lockPitch = vs.LockPitch;
-                _projCombo.SelectedIndex = vs.Projection;
+                _params.ApplyLoadedSettings(vs);   // 盒文本/切片带/色带域/锁俯仰/投影回填（触发顺序与原实现 1:1）
             }
             catch (Exception ex) { _ctx?.SetStatus($"视图设置加载失败：{ex.Message}"); }
         }
@@ -467,8 +313,8 @@ public sealed class Cloud3DView : UserControl, IDisposable, IPanelParamsProvider
             ToolTip.SetTip(snapBtn, "快照：把当前可见点云与视角冻结为只读标签页（用于对比；不随数据更新，不进会话）");
             toolbar.Children.Add(snapBtn);
 
-            BuildToolbar(toolbar);   // 按功能分组渲染 + 组拖动排序（tool_groups.json 持久化）
-            AttachToolbarDragHandlers(toolbar);
+            _toolbarController!.BuildToolbar(toolbar);        // 按功能分组渲染（tool_groups.json 持久化在控制器内）
+            _toolbarController!.AttachToolbarDragHandlers(toolbar);
         }
 
         _overlay.Children.Add(_rubber);
@@ -544,9 +390,9 @@ public sealed class Cloud3DView : UserControl, IDisposable, IPanelParamsProvider
                 case CloudAction.PolyToggle: TogglePoly(); return;
                 case CloudAction.RegistToggle: ToggleRegist(); return;
                 case CloudAction.LockPitchToggle: ToggleLockPitch(); return;
-                case CloudAction.ExtractInside: ExtractSelected(keepInside: true); return;
-                case CloudAction.ExtractOutside: ExtractSelected(keepInside: false); return;
-                case CloudAction.BoxCrop: BoxCropTool(); return;
+                case CloudAction.ExtractInside: _toolRunner.ExtractSelected(keepInside: true); return;
+                case CloudAction.ExtractOutside: _toolRunner.ExtractSelected(keepInside: false); return;
+                case CloudAction.BoxCrop: _toolRunner.BoxCropTool(); return;
                 case CloudAction.SelectAll: SelectAllPoints(); return;
                 case CloudAction.SelectInvert: InvertSelection(); return;
                 case CloudAction.SelectClear: _pickedCloud = null; _pickedIndex = -1; ClearSelection(); Draw(); return;
@@ -559,7 +405,7 @@ public sealed class Cloud3DView : UserControl, IDisposable, IPanelParamsProvider
                 case CloudAction.Preset5: ApplyPreset(4); return;
                 case CloudAction.Preset6: ApplyPreset(5); return;
                 case CloudAction.Preset7: ApplyPreset(6); return;
-                case CloudAction.ProjToggle: ToggleProj(); return;
+                case CloudAction.ProjToggle: _params.ToggleProj(); return;
                 case CloudAction.NudgeLeft: NudgeCamera(-5, 0); return;
                 case CloudAction.NudgeRight: NudgeCamera(5, 0); return;
                 case CloudAction.NudgeUp: NudgeCamera(0, 5); return;
@@ -570,15 +416,15 @@ public sealed class Cloud3DView : UserControl, IDisposable, IPanelParamsProvider
                 case CloudAction.PanDown: PanBy(0, -0.05); return;
                 case CloudAction.PointSizeUp: AdjustPointSize(+0.5); return;
                 case CloudAction.PointSizeDown: AdjustPointSize(-0.5); return;
-                case CloudAction.RandomSample: RandomSampleTool(); return;
-                case CloudAction.OutlierFilter: OutlierTool(); return;
-                case CloudAction.PlaneSplit: RansacTool(); return;
-                case CloudAction.Merge: MergeTool(); return;
-                case CloudAction.Transform: TransformTool(); return;
-                case CloudAction.Normals: NormalsTool(); return;
-                case CloudAction.HeightMap: HeightMapTool(); return;
-                case CloudAction.Import: ImportTool(); return;
-                case CloudAction.Export: ExportTool(); return;
+                case CloudAction.RandomSample: _toolRunner.RandomSampleTool(); return;
+                case CloudAction.OutlierFilter: _toolRunner.OutlierTool(); return;
+                case CloudAction.PlaneSplit: _toolRunner.RansacTool(); return;
+                case CloudAction.Merge: _toolRunner.MergeTool(); return;
+                case CloudAction.Transform: _toolRunner.TransformTool(); return;
+                case CloudAction.Normals: _toolRunner.NormalsTool(); return;
+                case CloudAction.HeightMap: _toolRunner.HeightMapTool(); return;
+                case CloudAction.Import: _toolRunner.ImportTool(); return;
+                case CloudAction.Export: _toolRunner.ExportTool(); return;
                 case CloudAction.OperatorMenu: OpenOperatorMenu(); return;
                 case CloudAction.CopyMeasurements: CopyMeasurements(); return;
                 case CloudAction.Undo: PerformUndo(); return;
@@ -622,83 +468,9 @@ public sealed class Cloud3DView : UserControl, IDisposable, IPanelParamsProvider
         }
     }
 
-    // ==================== 属性面板参数区 ====================
+    // ==================== 属性面板参数区（构建/刷新/提交/导出迁 CloudParamsPanelController，B3 第二刀） ====================
 
     public Control? CreateParamsContent() => _paramsContent;
-
-    private StackPanel BuildParams(Button resetBtn, Button clearBtn, Button clearRangeBtn, Button clearClipBtn, bool showDataSource)
-    {
-        var panel = new StackPanel { Margin = new Thickness(14, 4, 10, 0), Spacing = 2 };
-        // 数据源切换（从顶部工具栏迁来）：列出总线上有数据的 cloud/* 主题（cloud/removed 为控制主题不列出）
-        if (showDataSource)
-        {
-            ToolTip.SetTip(_sourceCombo, "切换工作台订阅的点云主题（切换时未锁定的点云会被清空，锁定的保留）");
-            _sourceCombo.DropDownOpened += (_, _) => RefreshSourceTopics();
-            _sourceCombo.SelectionChanged += OnSourceSelected;
-            RefreshSourceTopics();
-            panel.Children.Add(Section("数据源"));
-            panel.Children.Add(Row("主题", _sourceCombo));
-        }
-        panel.Children.Add(Section("视角控制"));
-        panel.Children.Add(Row("投影", _projCombo));
-        panel.Children.Add(Row("抽稀间隔", _strideBox));
-        panel.Children.Add(Row("截断距离", _farClipBox));
-        panel.Children.Add(Row("视角预设", _presetCombo));
-        panel.Children.Add(Row("视角", resetBtn));
-        panel.Children.Add(Section("高度切片"));
-        panel.Children.Add(RowText(new TextBlock
-        {
-            Text = "按数据 Y（高度）坐标过滤显示，GPU 侧过滤实时生效；两端都填才启用",
-            FontSize = 11, Foreground = Dim, TextWrapping = TextWrapping.Wrap,
-        }));
-        panel.Children.Add(Row("切片轴", _clipAxisCombo));
-        panel.Children.Add(Row("切片下限", _clipLoBox));
-        panel.Children.Add(Row("切片上限", _clipHiBox));
-        panel.Children.Add(Row("清除", clearClipBtn));
-        panel.Children.Add(Section("选区"));
-        panel.Children.Add(RowText(_selInfo));
-        panel.Children.Add(Row("清空", clearBtn));
-        panel.Children.Add(Section("实体统计"));
-        panel.Children.Add(RowText(_statsInfo));
-        panel.Children.Add(Section("量测"));
-        panel.Children.Add(RowText(_measureInfo));
-        var exportCsvBtn = new Button { Classes = { "ghost" }, Content = "导出 CSV", MinWidth = 76 };
-        exportCsvBtn.Click += (_, _) => ExportMeasurementsCsv();
-        panel.Children.Add(Row("导出", exportCsvBtn));
-        panel.Children.Add(Section("拾取历史"));
-        panel.Children.Add(RowText(_pickHistoryInfo));
-        var copyHistBtn = new Button { Classes = { "ghost" }, Content = "复制历史", MinWidth = 76 };
-        copyHistBtn.Click += (_, _) =>
-        {
-            if (_pickHistory.Count == 0) { _ctx?.SetStatus("拾取历史为空"); return; }
-            var lines = _pickHistory.Select(p => FormattableString.Invariant($"{p.X:F4},{p.Y:F4},{p.Z:F4}"));
-            var top = TopLevel.GetTopLevel(this);
-            _ = top?.Clipboard?.SetTextAsync(string.Join(Environment.NewLine, lines));
-            _ctx?.SetStatus($"拾取历史已复制（{_pickHistory.Count} 点，x,y,z 每行一坐标）");
-        };
-        panel.Children.Add(Row("复制", copyHistBtn));
-        var exportHistBtn = new Button { Classes = { "ghost" }, Content = "导出 CSV", MinWidth = 76 };
-        exportHistBtn.Click += (_, _) => ExportPickHistoryCsv();
-        panel.Children.Add(Row("导出", exportHistBtn));
-        panel.Children.Add(Section("点云"));
-        panel.Children.Add(RowText(_cloudInfo));
-        panel.Children.Add(RowText(_pickInfo));
-        panel.Children.Add(Row("光照强度", _lightSlider));
-        panel.Children.Add(RowText(new TextBlock
-        {
-            Text = "伪彩色带域（作用于当前工作实体；留空=包围盒域）",
-            FontSize = 11, Foreground = Dim, TextWrapping = TextWrapping.Wrap,
-        }));
-        panel.Children.Add(Row("色带下限", _rangeLoBox));
-        panel.Children.Add(Row("色带上限", _rangeHiBox));
-        panel.Children.Add(Row("清除域", clearRangeBtn));
-        panel.Children.Add(RowText(new TextBlock
-        {
-            Text = "颜色/点大小/变换矩阵在左侧点云树详情区按实体设置",
-            FontSize = 11.5, Foreground = Dim, TextWrapping = TextWrapping.Wrap,
-        }));
-        return panel;
-    }
 
     /// <summary>纯矢量相机图标（快照按钮）：机身圆角矩形 + 顶部取景凸起 + 镜头圆。
     /// 用 Viewbox 统一缩放（镜头圆也等比缩小），size 即最终像素边长。</summary>
@@ -730,27 +502,6 @@ public sealed class Cloud3DView : UserControl, IDisposable, IPanelParamsProvider
         return new Viewbox { Child = canvas, Width = size, Height = size, Stretch = Stretch.Uniform };
     }
 
-    private static Control Section(string title) => new TextBlock
-    {
-        Text = title,
-        FontWeight = FontWeight.SemiBold,
-        FontSize = 12,
-        Foreground = new SolidColorBrush(Color.FromRgb(0xE8, 0xE8, 0xEC)),
-        Margin = new Thickness(0, 10, 0, 4),
-    };
-
-    private static Control Row(string label, Control editor)
-    {
-        var grid = new Grid { ColumnDefinitions = new ColumnDefinitions("64,*"), Margin = new Thickness(0, 2) };
-        grid.Children.Add(new TextBlock { Text = label, FontSize = 12, Foreground = Dim, VerticalAlignment = VerticalAlignment.Center });
-        editor.SetValue(Grid.ColumnProperty, 1);
-        editor.Margin = new Thickness(6, 2, 0, 2);
-        grid.Children.Add(editor);
-        return grid;
-    }
-
-    private static Control RowText(TextBlock info) => new Border { Margin = new Thickness(2, 2, 0, 2), Child = info };
-
     private static Line AxisLine(byte r, byte g, byte b) => new()
     {
         Stroke = new SolidColorBrush(Color.FromRgb(r, g, b)),
@@ -765,105 +516,67 @@ public sealed class Cloud3DView : UserControl, IDisposable, IPanelParamsProvider
         Foreground = new SolidColorBrush(Color.FromRgb(r, g, b)),
     };
 
-    private void HookCommit(TextBox box, Func<double, bool> apply, Func<string> currentText, Action? afterApply = null)
-    {
-        void Commit()
-        {
-            if (double.TryParse(box.Text, NumberStyles.Float, CultureInfo.InvariantCulture, out var v) && apply(v))
-            {
-                afterApply?.Invoke();
-                return;
-            }
-            box.Text = currentText();
-            box.CaretIndex = box.Text?.Length ?? 0;
-        }
-        box.KeyDown += (_, e) => { if (e.Key == Key.Enter) { Commit(); e.Handled = true; } };
-        box.LostFocus += (_, _) => Commit();
-    }
-
     // ==================== 点云实体管理 ====================
 
-    /// <summary>矢量三分量全部有限（NaN/Infinity 毒化防护）。</summary>
-    private static bool IsFinite(Vector3 v) =>
-        float.IsFinite(v.X) && float.IsFinite(v.Y) && float.IsFinite(v.Z);
-
-    /// <summary>同 Id 重发=更新（重新分块上传），新 Id=新增并取景。
-    /// keepCamera=true 跳过新实体取景（提取/剔除等对比场景不打断当前视角）。</summary>
+    /// <summary>同 Id 重发=更新（换帧引用赋值 + 选区清空，样式/变换/锁定/法线保留），新 Id=新增并取景。
+    /// keepCamera=true 跳过新实体取景（提取/剔除等对比场景不打断当前视角）。
+    /// D3c 单账本：文档即账本——新增走 AddEntityCmd（不入历史，现行为非撤销路径）→ Changed(Added)
+    /// → OnDocumentChanged（上传计时器+树刷新）→ 映射表 UploadFrame（壳/样式/变换/光照/色带域跟随）；
+    /// 重发走 ReplaceFrame + Notify(FrameReplaced) → 映射表整帧重传（法线由桥实现自渲染域读回保留）。
+    /// 渲染器零直调（原 BeginUpload 五调用摘除——双写去重）。</summary>
     public void SetCloud(int count, float[] points, byte[]? colorsRgb, string? source, string? id, bool keepCamera = false)
     {
         if (!_renderer.Ok || count <= 0 || points.Length < count * 3) return;
         string cloudId = string.IsNullOrWhiteSpace(id) ? "点云" : id.Trim();
-        bool isNew = !_clouds.ContainsKey(cloudId);
-        var data0 = isNew ? null : _clouds[cloudId];
+        bool isNew = !Document.ContainsId(cloudId);
 
-        // 同 Id 重发更小点云：清空拾取/选区引用（否则拾取标记按旧索引越界崩溃）
+        // 同 Id 重发更小点云：清空拾取引用（否则拾取标记按旧索引越界崩溃）
         if (_pickedCloud == cloudId && _pickedIndex >= count)
         {
             _pickedCloud = null;
             _pickedIndex = -1;
         }
 
-        // 采样估算边界（步长 64）：仅用于立即取景；精确边界由分块上传逐点合并
-        // NaN/Infinity 毒化防护：非有限分量跳过（一个坏点会让 Bounds 变 NaN → 相机/裁剪全 NaN 整个视图空白）
-        var min = new Vector3(float.MaxValue);
-        var max = new Vector3(float.MinValue);
-        bool anyFinite = false;
-        for (int i = 0; i < count; i += 64)
-        {
-            var p = new Vector3(points[i * 3], points[i * 3 + 1], points[i * 3 + 2]);
-            if (!IsFinite(p)) continue;
-            min = Vector3.ComponentMin(min, p);
-            max = Vector3.ComponentMax(max, p);
-            anyFinite = true;
-        }
-        if (!anyFinite) return;   // 全部无效点：不入库（避免 NaN 边界毒化相机）
-        min = Vector3.ComponentMin(min, new Vector3(points[0], points[1], points[2]));
+        // 零拷贝帧（Wrap 内做精确 O(n) 边界；Union 对 NaN 分量天然跳过——坏点不毒化边界）
+        byte[]? col = colorsRgb is not null && colorsRgb.Length >= count * 3 ? colorsRgb : null;
+        var frame = CloudFrames.BuildFrame(count, points, col);
+        if (frame.Bounds.IsEmpty) return;   // 全部无效点：不入库（避免 NaN 边界毒化相机）
 
         if (isNew)
         {
-            _hasColors = colorsRgb is not null && colorsRgb.Length >= count * 3;
+            _hasColors = col is not null;
+            var ev = new EntityView(cloudId, frame, string.IsNullOrWhiteSpace(source) ? null : source);
+            ev.Style.ColorMode = _hasColors ? 0 : 1;   // 点大小/单色=DisplayStyle 初值（与原账本初值一致）
+            Document.Apply(new AddEntityCmd(ev, $"新建「{cloudId}」"), recordHistory: false);
+            if (!keepCamera) FitCameraTo(ev);
         }
-        var data = new CloudData
+        else
         {
-            Id = cloudId,
-            Pts = points,
-            Col = colorsRgb is not null && colorsRgb.Length >= count * 3 ? colorsRgb : null,
-            Sel = new byte[count],
-            Count = count,
-            Loaded = 0,
-            SelCount = 0,
-            BoundsMin = min,
-            BoundsMax = max,
-            Source = string.IsNullOrWhiteSpace(source) ? null : source,
-            ColorMode = isNew ? (_hasColors ? 0 : 1) : (data0?.ColorMode ?? 1),
-            PointSize = isNew ? 3f : (data0?.PointSize ?? 3f),
-            SingleColor = isNew ? _defaultSingle : (data0?.SingleColor ?? _defaultSingle),
-        };
-        data.Xform = data0?.Xform ?? data.Xform;   // 更新：保留实体已有变换；新建=单位阵
-        data.Locked = data0?.Locked ?? false;      // 更新：保留锁标志（同 Id 重发不清锁）
-        data.SingleColor = data0?.SingleColor ?? data.SingleColor;   // 更新：保留单色设置（重发不丢样式）
-        data.ColorMin = data0?.ColorMin; data.ColorMax = data0?.ColorMax;   // 更新：保留色带域覆盖
-        _clouds[cloudId] = data;
-        // 法线随上传管线重分配（杜绝旧 Cap 与新 normals 的越界竞态）；更新路径沿用旧法线
-        var normals = data0?.Normals ?? data.Normals;
-        if (normals is not null && normals.Length >= count * 3) data.Normals = normals;
-        else data.Normals = null;
-        // 实体壳先创建（BeginUpload），样式/变换后设——顺序反了首帧发布会丢样式（实体尚不存在）
-        _renderer.BeginUpload(cloudId, count, min, max, data.Pts, data.Col, data.Normals);
-        _renderer.SetEntityStyle(cloudId, data.ColorMode, data.PointSize, data.SingleColor);
-        _renderer.SetEntityTransform(cloudId, data.Xform);
-        _renderer.SetEntityLit(cloudId, data.Normals is not null);   // 法线保留则恢复光照
-        if (data.ColorMin is not null && data.ColorMax is not null)
-            _renderer.SetEntityColorRange(cloudId, data.ColorMin, data.ColorMax);   // 重发恢复色带域
-
-        if (isNew && !keepCamera)
-        {
-            _target = (min + max) / 2;
-            _fitRadius = Math.Max(0.01f, (max - min).Length / 2);
-            if (!float.IsFinite(_fitRadius)) _fitRadius = 10f;   // NaN 兜底（坏点毒化边界时整视图永久空白）
-            ResetView();
+            var e = Document.Find(cloudId)!;
+            e.ReplaceFrame(frame);   // 换帧=引用赋值；选区随换帧清空（§3.4，同重发清选区语义）
+            _uploadCursor[cloudId] = 0;   // 重传游标复位（渐进揭示重新开始）
+            Document.Notify(new DocumentChange(ChangeKind.FrameReplaced, cloudId));
+            EnsureUploadTimers();
+            _uploadTimer!.Stop();
+            _uploadTimer!.Start();
         }
+        UpdateCloudInfoText();
+    }
 
+    /// <summary>新实体取景（原 SetCloud 内联段：target=中心、距离=半径×2.5、NaN 兜底）。</summary>
+    private void FitCameraTo(EntityView e)
+    {
+        var min = e.Frame.Bounds.Min;
+        var max = e.Frame.Bounds.Max;
+        _target = (min + max) / 2;
+        _fitRadius = Math.Max(0.01f, (max - min).Length / 2);
+        if (!float.IsFinite(_fitRadius)) _fitRadius = 10f;   // NaN 兜底（坏点毒化边界时整视图永久空白）
+        ResetView();
+    }
+
+    /// <summary>上传/空闲计时器懒创建（Added 事件与 SetCloud 重发共用——分块渐进上传驱动）。</summary>
+    private void EnsureUploadTimers()
+    {
         if (_uploadTimer is null)
         {
             _uploadTimer = new Avalonia.Threading.DispatcherTimer { Interval = TimeSpan.FromMilliseconds(30) };
@@ -874,42 +587,30 @@ public sealed class Cloud3DView : UserControl, IDisposable, IPanelParamsProvider
             _idleTimer = new Avalonia.Threading.DispatcherTimer { Interval = TimeSpan.FromMilliseconds(200) };
             _idleTimer.Tick += (_, _) => { _interacting = false; _idleTimer?.Stop(); Draw(); };
         }
-
-        _uploadTimer.Stop();
-        _uploadTimer.Start();
-        UpdateCloudInfoText();
-        CloudsChanged?.Invoke();
     }
 
-    /// <summary>分块上传驱动：后台模式每拍仅入队一块（GL 上传在 worker 共享上下文执行，UI 零阻塞）；
-    /// 同步回退路径每拍在 UI 线程传一块并逐点合并精确边界（采样预估只用于取景，UV 映射/伪彩色域需要精确值）。</summary>
+    /// <summary>分块上传驱动：后台模式每拍仅揭示一块（GL 上传在 worker 共享上下文执行，UI 零阻塞）；
+    /// 同步回退路径每拍在 UI 线程传一块（帧边界=精确值，无需逐块合并——原采样估界逐块收敛随
+    /// Frame.Bounds 精确化退役）。游标=View 侧 _uploadCursor（账本外渲染管线状态，D3c）。</summary>
     private void UploadTick(object? sender, EventArgs e)
     {
-        var data = _clouds.Values.FirstOrDefault(c => c.Loaded < c.Count);
-        if (data is null || !_renderer.Ok) { _uploadTimer?.Stop(); return; }
-        int n = Math.Min(UploadChunkPoints, data.Count - data.Loaded);
+        var ent = Document.Entities.FirstOrDefault(x => LoadedOf(x) < x.Frame.Count);
+        if (ent is null || !_renderer.Ok) { _uploadTimer?.Stop(); return; }
+        int count = ent.Frame.Count;
+        int loaded = LoadedOf(ent);
+        int n = Math.Min(UploadChunkPoints, count - loaded);
         if (_renderer.BackgroundUpload)
         {
-            data.Loaded += n;
-            _renderer.SetRevealed(data.Id, data.Loaded);   // 数据已一次性进显存，此处仅揭示进度
+            _uploadCursor[ent.Id] = loaded + n;
+            _renderer.SetRevealed(ent.Id, loaded + n);   // 数据已一次性进显存，此处仅揭示进度
         }
         else
         {
-            var min = data.BoundsMin;
-            var max = data.BoundsMax;
-            for (int i = data.Loaded; i < data.Loaded + n; i++)
-            {
-                var p = new Vector3(data.Pts[i * 3], data.Pts[i * 3 + 1], data.Pts[i * 3 + 2]);
-                if (!IsFinite(p)) continue;   // NaN 毒化防护：坏点不进边界（否则 min/max 全 NaN 渲染异常）
-                min = Vector3.ComponentMin(min, p);
-                max = Vector3.ComponentMax(max, p);
-            }
-            data.BoundsMin = min;
-            data.BoundsMax = max;
-            _renderer.UploadChunk(data.Id, data.Pts, data.Col, data.Loaded, n, min, max);
-            data.Loaded += n;
+            _renderer.UploadChunk(ent.Id, ent.Frame.Xyz, ent.Frame.ColorRgb, loaded, n,
+                ent.Frame.Bounds.Min, ent.Frame.Bounds.Max);
+            _uploadCursor[ent.Id] = loaded + n;
         }
-        if (data.Loaded >= data.Count)
+        if (loaded + n >= count)
         {
             UpdateCloudInfoText();   // 完成时刷新"（上传中）"标记
             CloudsChanged?.Invoke();
@@ -917,34 +618,21 @@ public sealed class Cloud3DView : UserControl, IDisposable, IPanelParamsProvider
         Draw();
     }
 
-    /// <summary>后台 worker 上传完成回调：把实体最终精确边界回填到视图账本（UV 映射/拾取需要精确值）。</summary>
-    private void OnUploadCompleted(string id, Vector3 min, Vector3 max)
-    {
-        Avalonia.Threading.Dispatcher.UIThread.Post(() =>
-        {
-            if (!_clouds.TryGetValue(id, out var d)) return;
-            d.BoundsMin = min;
-            d.BoundsMax = max;
-            if (d.Loaded >= d.Count) { UpdateCloudInfoText(); CloudsChanged?.Invoke(); }
-        });
-    }
-
     /// <summary>移除点云实体（锁定=拒绝并提示，返回 false——树删除/Del/总线移除指令/切源清理统一走此闸）。
-    /// 删除操作压入 Undo 栈（Ctrl+Z 可恢复）。</summary>
+    /// D3a 命令接线：删除=RemoveEntityCmd 入文档命令历史（Ctrl+Z 经 Document.Undo 恢复）；
+    /// Do→Changed(Removed)→OnDocumentChanged→RemoveCloudCore 视图引用/游标清理 → 映射表 RemoveVisual
+    /// 渲染跟随（D3b 唯一渲染链）。树/统计刷新由 Removed 广播供能（D3c）。</summary>
     public bool RemoveCloud(string id)
     {
-        if (!_clouds.TryGetValue(id, out var data)) return false;
-        if (data.Locked)
+        if (Document.Find(id) is not { } data) return false;
+        if (data.Style.Locked)
         {
             _ctx?.SetStatus($"「{id}」已锁定，先解锁再删除");
             return false;
         }
-        PushRemoveUndo(data);
-        _clouds.Remove(id);
-        _renderer.RemoveEntity(id);
-        if (_workingEntity == id) _workingEntity = null;
-        if (_pickedCloud == id) { _pickedCloud = null; _pickedIndex = -1; UpdatePickMark(); }
-        // 量测折线/配对引用了被删实体：整条移除，层重建 + 清单刷新
+        bool registAffected = _registMode && _registPairs.Any(p => p.Moving.Cloud == id || p.Ref.Cloud == id);   // 预捕（Changed 处理器先清配对）
+        Document.Apply(new RemoveEntityCmd(id, $"删除「{id}」"));
+        // 量测折线引用了被删实体：整条移除，层重建 + 清单刷新（量测覆盖层=View 域，不入命令语义）
         if (_measurements.Any(m => m.Points.Any(p => p.Cloud == id)))
         {
             _measurements.RemoveAll(m => m.Points.Any(p => p.Cloud == id));
@@ -952,24 +640,17 @@ public sealed class Cloud3DView : UserControl, IDisposable, IPanelParamsProvider
             RebuildMeasureLayer();
             UpdateMeasureInfo();
         }
-        if (_registMode && _registPairs.Any(p => p.Moving.Cloud == id || p.Ref.Cloud == id))
-        {
-            _registPairs.Clear();
-            _registPending = null;
-            RebuildRegistLayer();
+        if (registAffected)
             _ctx?.SetStatus("配准点对引用了被删除的实体——已清空，请重新拾取");
-        }
-        UpdateCloudInfoText();
         Draw();
-        CloudsChanged?.Invoke();
         return true;
     }
 
-    /// <summary>删除核心（无 Undo 压栈——Undo/Redo 应用路径专用）。</summary>
+    /// <summary>删除核心（Document.Changed Removed 统一刷新体：命令删除/撤销新建 → 视图引用跟随；
+    /// 幂等——文档由命令先行更新，无账本步骤（D3c 单账本）。渲染跟随由尾段映射表分派 RemoveVisual。</summary>
     private void RemoveCloudCore(string id)
     {
-        if (!_clouds.Remove(id)) return;
-        _renderer.RemoveEntity(id);
+        _uploadCursor.Remove(id);
         if (_pickedCloud == id) { _pickedCloud = null; _pickedIndex = -1; UpdatePickMark(); }
         if (_registMode && _registPairs.Any(p => p.Moving.Cloud == id || p.Ref.Cloud == id))
         {
@@ -981,35 +662,50 @@ public sealed class Cloud3DView : UserControl, IDisposable, IPanelParamsProvider
         UpdateCloudInfoText();
     }
 
-    /// <summary>锁定/解锁点云实体（锁定=不可删除/改名、切数据源保留；数据树锁徽标切换）。</summary>
+    /// <summary>锁定/解锁点云实体（锁定=不可删除/改名、切数据源保留；数据树锁徽标切换）。
+    /// D3c：Style.Locked 直改 + Notify(StyleChanged)（渲染跟随幂等重应用）。</summary>
     public void SetCloudLocked(string id, bool locked)
     {
-        if (!_clouds.TryGetValue(id, out var c)) return;
-        c.Locked = locked;
+        if (Document.Find(id) is not { } e) return;
+        e.Style.Locked = locked;
+        Document.Notify(new DocumentChange(ChangeKind.StyleChanged, id));
         CloudsChanged?.Invoke();
     }
 
     /// <summary>数据树提示通道（树自身无状态栏，借工作台上下文反馈）。</summary>
     public void TreeStatus(string msg) => _ctx?.SetStatus(msg);
 
+    /// <summary>实体显隐：可见性=实体状态（Style.Visible）+ Notify(StyleChanged) → 映射表 ApplyStyle
+    /// （SetEntityStyle+SetVisible 渲染跟随入事件链——原渲染器直调收编，D3c）。</summary>
     public void SetCloudVisible(string id, bool visible)
     {
-        _renderer.SetVisible(id, visible);
+        if (Document.Find(id) is not { } e) return;
+        e.Style.Visible = visible;
+        Document.Notify(new DocumentChange(ChangeKind.StyleChanged, id));
         Draw();
         CloudsChanged?.Invoke();
     }
 
-    /// <summary>重命名点云实体（同名/空名/锁定拒绝）。成功后拾取引用同步换 Id。</summary>
+    /// <summary>重命名点云实体（同名/空名/锁定拒绝）。成功后拾取引用同步换 Id。
+    /// D3c 单账本：EntityView.Id 不可变 → 同帧引用重建实例（风格/变换/选区搬运），原位重插保树序；
+    /// 文档换名经内部 mutator + Notify(Renamed)（改名不可撤销=现行为），渲染器换名直调（旧 Id 仅本处可见）。</summary>
     public bool RenameCloud(string oldId, string newId)
     {
         newId = newId?.Trim() ?? "";
-        if (oldId == newId || string.IsNullOrEmpty(newId) || _clouds.ContainsKey(newId)) return false;
-        if (!_clouds.TryGetValue(oldId, out var old)) return false;
-        if (old.Locked) { _ctx?.SetStatus($"「{oldId}」已锁定，先解锁再改名"); return false; }
-        _clouds.Remove(oldId);
-        old.Id = newId;
-        _clouds[newId] = old;
+        if (oldId == newId || string.IsNullOrEmpty(newId) || Document.ContainsId(newId)) return false;
+        if (Document.Find(oldId) is not { } old) return false;
+        if (old.Style.Locked) { _ctx?.SetStatus($"「{oldId}」已锁定，先解锁再改名"); return false; }
+        int index = Document.IndexOf(oldId);
+        var fresh = new EntityView(newId, old.Frame, old.Source) { Transform = old.Transform, Selection = old.Selection };
+        fresh.Style.ColorMode = old.Style.ColorMode;
+        fresh.Style.PointSize = old.Style.PointSize;
+        fresh.Style.SingleColor = old.Style.SingleColor;
+        fresh.Style.Locked = old.Style.Locked;
+        Document.RemoveById(oldId);
+        Document.Insert(index, fresh);
+        Document.Notify(new DocumentChange(ChangeKind.Renamed, newId));
         _renderer.RenameEntity(oldId, newId);
+        if (_uploadCursor.Remove(oldId, out var cur)) _uploadCursor[newId] = cur;
         if (_pickedCloud == oldId) _pickedCloud = newId;
         if (_workingEntity == oldId) _workingEntity = newId;
         foreach (var m in _measurements)   // 量测/配对引用同步改名
@@ -1029,98 +725,87 @@ public sealed class Cloud3DView : UserControl, IDisposable, IPanelParamsProvider
         return true;
     }
 
-    public IReadOnlyList<CloudInfo> GetCloudInfos() => _clouds.Values
-        .Select(c => new CloudInfo(c.Id, c.Count, c.Loaded, _renderer.IsVisible(c.Id), c.SelCount,
-            c.BoundsMin, c.BoundsMax, c.Source, c.ColorMode, c.PointSize, c.SingleColor, (double[])c.Xform.Clone(), c.Locked))
+    /// <summary>点云树展示快照（D3c 单账本：来源=Document.Entities；Loaded=上传游标；
+    /// 边界=Frame.Bounds 精确值——原采样估界待上传完成收敛的过渡态随单账本化消除）。</summary>
+    public IReadOnlyList<CloudInfo> GetCloudInfos() => Document.Entities
+        .Select(e => new CloudInfo(e.Id, e.Frame.Count, LoadedOf(e), _renderer.IsVisible(e.Id),
+            e.Selection?.Count ?? 0,
+            e.Frame.Bounds.Min, e.Frame.Bounds.Max, e.Source.Length > 0 ? e.Source : null,
+            e.Style.ColorMode, e.Style.PointSize, e.Style.SingleColor, (double[])e.Transform.Clone(), e.Style.Locked))
         .ToList();
 
-    /// <summary>复制点云实体（CloudCompare 式克隆：数据与样式一致，新 Id 后缀 -副本）。</summary>
-    /// <summary>复制点云实体，返回新实体 Id（源不存在返回 null）。</summary>
+    /// <summary>复制点云实体（CloudCompare 式克隆：数据数组深拷贝=独立帧，样式/变换一致，新 Id 后缀 -副本）。
+    /// D3c：AddEntityCmd（不入历史，现行为非撤销路径）→ Changed(Added) → 上传计时器/树刷新/映射表
+    /// UploadFrame 全部经事件供能（原渲染器三直调摘除——双写去重）。返回新实体 Id（源不存在返回 null）。</summary>
     public string? DuplicateCloud(string id)
     {
-        if (!_clouds.TryGetValue(id, out var src)) return null;
+        if (Document.Find(id) is not { } src) return null;
         string newId = UniqueCopyId(id);
-        var data = new CloudData
-        {
-            Id = newId,
-            Pts = (float[])src.Pts.Clone(),
-            Col = src.Col is null ? null : (byte[])src.Col.Clone(),
-            Sel = new byte[src.Count],
-            Count = src.Count,
-            Loaded = 0,
-            SelCount = 0,
-            BoundsMin = src.BoundsMin,
-            BoundsMax = src.BoundsMax,
-            Source = src.Source,
-            ColorMode = src.ColorMode,
-            PointSize = src.PointSize,
-            SingleColor = src.SingleColor,                // 复制单色（此前丢失：副本落到默认色）
-        };
-        data.Xform = (double[])src.Xform.Clone();         // 复制变换矩阵（此前丢失：副本落回单位阵）
-        _clouds[newId] = data;
-        _renderer.BeginUpload(newId, data.Count, data.BoundsMin, data.BoundsMax, data.Pts, data.Col);
-        _renderer.SetEntityStyle(newId, data.ColorMode, data.PointSize, data.SingleColor);
-        _renderer.SetEntityTransform(newId, data.Xform);
-        _uploadTimer.Stop();
-        _uploadTimer.Start();
-        UpdateCloudInfoText();
-        CloudsChanged?.Invoke();
+        var frame = CloudFrames.BuildFrame(src.Frame.Count,
+            (float[])src.Frame.Xyz.Clone(),
+            src.Frame.ColorRgb is null ? null : (byte[])src.Frame.ColorRgb.Clone());
+        var ev = new EntityView(newId, frame, src.Source) { Transform = src.Transform };
+        ev.Style.ColorMode = src.Style.ColorMode;
+        ev.Style.PointSize = src.Style.PointSize;
+        ev.Style.SingleColor = src.Style.SingleColor;   // 复制单色（此前丢失：副本落到默认色）
+        Document.Apply(new AddEntityCmd(ev, $"复制「{id}」→「{newId}」"), recordHistory: false);
         return newId;
     }
 
     private string UniqueCopyId(string id)
     {
         string first = id + "-副本";
-        if (!_clouds.ContainsKey(first)) return first;
+        if (!Document.ContainsId(first)) return first;
         for (int k = 2; k < 1000; k++)
         {
             string s = first + k;
-            if (!_clouds.ContainsKey(s)) return s;
+            if (!Document.ContainsId(s)) return s;
         }
         return id + "-副本-" + Guid.NewGuid().ToString("N").Substring(0, 6);
     }
 
-    /// <summary>设置单个实体的独立样式（点云树"每点云自己的属性"）。</summary>
+    /// <summary>设置单个实体的独立样式（点云树"每点云自己的属性"）。
+    /// D3c：Style 直改 + Notify(StyleChanged) → 映射表 ApplyStyle 渲染跟随（原渲染器直调收编）。</summary>
     public void SetCloudStyle(string id, int? colorMode, float? pointSize, Vector3? singleColor = null)
     {
-        if (!_clouds.TryGetValue(id, out var c)) return;
-        if (colorMode is { } m) c.ColorMode = m;
-        if (pointSize is { } ps) c.PointSize = ps;
-        if (singleColor is { } sc) c.SingleColor = sc;
-        _renderer.SetEntityStyle(id, c.ColorMode, c.PointSize, c.SingleColor);
+        if (Document.Find(id) is not { } e) return;
+        if (colorMode is { } m) e.Style.ColorMode = m;
+        if (pointSize is { } ps) e.Style.PointSize = ps;
+        if (singleColor is { } sc) e.Style.SingleColor = sc;
+        Document.Notify(new DocumentChange(ChangeKind.StyleChanged, id));
         Draw();
     }
 
-    /// <summary>设置实体变换矩阵（x = UI 行主序 16 元素，末列平移）。</summary>
+    /// <summary>设置实体变换矩阵（x = UI 行主序 16 元素，末列平移）。
+    /// D3c：TransformEntityCmd（recordHistory:false=现行为非撤销路径）→ Changed(Transformed)
+    /// → 账本即文档（无跟随步骤）+ 映射表 ApplyTransform 渲染跟随 + 树刷新广播。</summary>
     public void SetCloudXform(string id, double[] x)
     {
-        if (!_clouds.TryGetValue(id, out var c) || x.Length < 16) return;
-        c.Xform = (double[])x.Clone();
-        _renderer.SetEntityTransform(id, c.Xform);
+        if (x.Length < 16 || !Document.ContainsId(id)) return;
+        Document.Apply(new TransformEntityCmd(id, x, $"变换「{id}」"), recordHistory: false);
         Draw();
-        CloudsChanged?.Invoke();
     }
 
     private void UpdateCloudInfoText()
     {
-        if (_clouds.Count == 0) { _cloudInfo.Text = "无"; return; }
-        long total = _clouds.Values.Sum(c => c.Count);
-        var text = $"{_clouds.Count} 实体 · 共 {total:N0} 点" +
-                   (_clouds.Values.Any(c => c.Loaded < c.Count) ? "（上传中）" : "");
+        if (Document.Entities.Count == 0) { _cloudInfo.Text = "无"; return; }
+        long total = Document.Entities.Sum(e => (long)e.Frame.Count);
+        var text = $"{Document.Entities.Count} 实体 · 共 {total:N0} 点" +
+                   (Document.Entities.Any(e => LoadedOf(e) < e.Frame.Count) ? "（上传中）" : "");
 
         // 世界包围盒三轴尺寸（跨实体合并）+ 密度（点数/包围盒体积）
         Vector3 wmin = new(float.MaxValue), wmax = new(float.MinValue);
-        foreach (var c in _clouds.Values)
+        foreach (var e in Document.Entities)
         {
             for (int i = 0; i < 8; i++)
             {
-                var lp = new Vector3((i & 1) == 0 ? c.BoundsMin.X : c.BoundsMax.X,
-                                     (i & 2) == 0 ? c.BoundsMin.Y : c.BoundsMax.Y,
-                                     (i & 4) == 0 ? c.BoundsMin.Z : c.BoundsMax.Z);
+                var lp = new Vector3((i & 1) == 0 ? e.Frame.Bounds.Min.X : e.Frame.Bounds.Max.X,
+                                     (i & 2) == 0 ? e.Frame.Bounds.Min.Y : e.Frame.Bounds.Max.Y,
+                                     (i & 4) == 0 ? e.Frame.Bounds.Min.Z : e.Frame.Bounds.Max.Z);
                 var w = new Vector3(
-                    (float)(c.Xform[0] * lp.X + c.Xform[1] * lp.Y + c.Xform[2] * lp.Z + c.Xform[3]),
-                    (float)(c.Xform[4] * lp.X + c.Xform[5] * lp.Y + c.Xform[6] * lp.Z + c.Xform[7]),
-                    (float)(c.Xform[8] * lp.X + c.Xform[9] * lp.Y + c.Xform[10] * lp.Z + c.Xform[11]));
+                    (float)(e.Transform[0] * lp.X + e.Transform[1] * lp.Y + e.Transform[2] * lp.Z + e.Transform[3]),
+                    (float)(e.Transform[4] * lp.X + e.Transform[5] * lp.Y + e.Transform[6] * lp.Z + e.Transform[7]),
+                    (float)(e.Transform[8] * lp.X + e.Transform[9] * lp.Y + e.Transform[10] * lp.Z + e.Transform[11]));
                 wmin = Vector3.ComponentMin(wmin, w);
                 wmax = Vector3.ComponentMax(wmax, w);
             }
@@ -1133,21 +818,9 @@ public sealed class Cloud3DView : UserControl, IDisposable, IPanelParamsProvider
             var densText = dens >= 0.01 ? dens.ToString("N1", CultureInfo.InvariantCulture) : "—";
             text += $"  包围盒 {size.X:F1}×{size.Y:F1}×{size.Z:F1} · 密度 {densText} 点/unit³";
         }
-        long sel = _clouds.Values.Sum(c => (long)c.SelCount);
+        long sel = Document.Entities.Sum(e => (long)(e.Selection?.Count ?? 0));
         if (sel > 0) text += $"  选中 {sel:N0} 点";
         _cloudInfo.Text = text;
-    }
-
-    /// <summary>「实体统计」分段刷新：工作实体经 PickWorkingEntity 取（树面板 SetWorkingEntity 联动优先），
-    /// 数值/格式化全在 CloudStats 纯函数。事件驱动：实体增删/上传完成/变换/提取剔除走 CloudsChanged 订阅，
-    /// 选区变更在选区应用点直呼；无实体（含全部未加载）显示占位文案。禁止每帧重算。</summary>
-    private void UpdateStatsText()
-    {
-        var e = PickWorkingEntity();
-        if (e is null) { _statsInfo.Text = "未选中点云实体"; return; }
-        _statsInfo.Text = string.Join("\n", CloudStats.BuildLines(
-            e.Count, e.Loaded, e.SelCount, e.BoundsMin, e.BoundsMax)
-            .Select(l => $"{l.Label}  {l.Value}"));
     }
 
     /// <summary>有效抽稀间隔 = 用户设置 与 交互上限（可见点>500 万时交互自动抽稀）取大者。</summary>
@@ -1353,12 +1026,14 @@ public sealed class Cloud3DView : UserControl, IDisposable, IPanelParamsProvider
         int best = -1;
         string bestCloud = "";
         float bestZ = float.MaxValue;
-        foreach (var c in _clouds.Values)
+        foreach (var c in Document.Entities)
         {
             if (!_renderer.IsVisible(c.Id)) continue;
-            for (int i = 0; i < c.Loaded; i += stride)
+            var pts = c.Frame.Xyz;
+            var xf = c.Transform;
+            for (int i = 0; i < LoadedOf(c); i += stride)
             {
-                var (sx, sy, z) = Project(c.Pts, c.Xform, m, i);
+                var (sx, sy, z) = Project(pts, xf, m, i);
                 if (double.IsNaN(sx)) continue;
                 double dx = sx * _vpW - mx, dy = sy * _vpH - my;
                 if (dx * dx + dy * dy <= r2 && z < bestZ) { bestZ = z; best = i; bestCloud = c.Id; }
@@ -1368,19 +1043,21 @@ public sealed class Cloud3DView : UserControl, IDisposable, IPanelParamsProvider
         _pickedIndex = best;
         if (best >= 0)
         {
-            var c = _clouds[bestCloud];
-            float px = c.Pts[best * 3], py = c.Pts[best * 3 + 1], pz = c.Pts[best * 3 + 2];
+            var c = Document.Find(bestCloud)!;
+            var pts = c.Frame.Xyz;
+            var xf = c.Transform;
+            float px = pts[best * 3], py = pts[best * 3 + 1], pz = pts[best * 3 + 2];
             // 变换后世界坐标（渲染即所见）
-            float wx = (float)(c.Xform[0] * px + c.Xform[1] * py + c.Xform[2] * pz + c.Xform[3]);
-            float wy = (float)(c.Xform[4] * px + c.Xform[5] * py + c.Xform[6] * pz + c.Xform[7]);
-            float wz = (float)(c.Xform[8] * px + c.Xform[9] * py + c.Xform[10] * pz + c.Xform[11]);
+            float wx = (float)(xf[0] * px + xf[1] * py + xf[2] * pz + xf[3]);
+            float wy = (float)(xf[4] * px + xf[5] * py + xf[6] * pz + xf[7]);
+            float wz = (float)(xf[8] * px + xf[9] * py + xf[10] * pz + xf[11]);
             _pickInfo.Text = $"[{bestCloud}] #{best}  ({wx:F3}, {wy:F3}, {wz:F3})";
 
             // 归一化 uv（X→u, Z→v，Y 为高度）：关联数据（高度图等）据此映射到图像像素
             double[]? uv = null;
-            double sxSpan = c.BoundsMax.X - c.BoundsMin.X, szSpan = c.BoundsMax.Z - c.BoundsMin.Z;
+            double sxSpan = c.Frame.Bounds.Max.X - c.Frame.Bounds.Min.X, szSpan = c.Frame.Bounds.Max.Z - c.Frame.Bounds.Min.Z;
             if (sxSpan > 1e-9 && szSpan > 1e-9)
-                uv = new[] { (px - c.BoundsMin.X) / sxSpan, (pz - c.BoundsMin.Z) / szSpan };
+                uv = new[] { (px - c.Frame.Bounds.Min.X) / sxSpan, (pz - c.Frame.Bounds.Min.Z) / szSpan };
             _bus.Publish(SelectionPayload.TopicPoint3D, new SelectionPayload(
                 SelectionKind.Point3D, SelfId,
                 new double[] { wx, wy, wz },
@@ -1400,6 +1077,23 @@ public sealed class Cloud3DView : UserControl, IDisposable, IPanelParamsProvider
         Draw();
     }
 
+    /// <summary>选区写点（D3c 单一表示=EntityView.Selection）：hits=选中索引集，null/空=全未选。
+    /// 写后 Notify(SelectionChanged) → 映射表 ApplySelection 渲染跟随（原 Sel 字节掩码直写 + 镜像重照 +
+    /// 渲染器直调三段收编为一次事件）。已有选区且写空=幂等不发（对齐原 SelCount==0 跳过）。</summary>
+    private void ApplySelMask(EntityView e, List<int>? hits)
+    {
+        if (hits is null || hits.Count == 0)
+        {
+            if (e.Selection is null) return;
+            e.Selection = null;
+        }
+        else
+        {
+            (e.Selection ??= new SelectionMask()).SetAll(hits);
+        }
+        Document.Notify(new DocumentChange(ChangeKind.SelectionChanged, e.Id));
+    }
+
     private void BoxSelect(Point a, Point b)
     {
         if (!HasCloud || _vpW <= 0) return;
@@ -1412,46 +1106,42 @@ public sealed class Cloud3DView : UserControl, IDisposable, IPanelParamsProvider
         var aggMax = new Vector3(float.MinValue);
         var aggC = Vector3.Zero;
         var parts = new List<string>();
-        foreach (var c in _clouds.Values)
+        foreach (var c in Document.Entities)
         {
-            if (!_renderer.IsVisible(c.Id)) { Array.Clear(c.Sel); continue; }
+            if (!_renderer.IsVisible(c.Id)) { ApplySelMask(c, null); continue; }   // 隐藏实体选区清空（事件→渲染清高亮）
+            var pts = c.Frame.Xyz;
+            var xf = c.Transform;
             var min = new Vector3(float.MaxValue);
             var max = new Vector3(float.MinValue);
             var ctr = Vector3.Zero;
-            int n = 0;
-            for (int i = 0; i < c.Loaded; i += stride)
+            var hits = new List<int>();
+            for (int i = 0; i < LoadedOf(c); i += stride)
             {
-                var (sx, sy, z) = Project(c.Pts, c.Xform, m, i);
+                var (sx, sy, z) = Project(pts, xf, m, i);
                 if (!double.IsNaN(sx) && sx * _vpW >= x0 && sx * _vpW <= x1 && sy * _vpH >= y0 && sy * _vpH <= y1)
                 {
-                    c.Sel[i] = 255;   // 归一化 ubyte 属性：255 才映射到 1.0
-                    n++;
+                    hits.Add(i);
                     var v = new Vector3(
-                        (float)(c.Xform[0] * c.Pts[i * 3] + c.Xform[1] * c.Pts[i * 3 + 1] + c.Xform[2] * c.Pts[i * 3 + 2] + c.Xform[3]),
-                        (float)(c.Xform[4] * c.Pts[i * 3] + c.Xform[5] * c.Pts[i * 3 + 1] + c.Xform[6] * c.Pts[i * 3 + 2] + c.Xform[7]),
-                        (float)(c.Xform[8] * c.Pts[i * 3] + c.Xform[9] * c.Pts[i * 3 + 1] + c.Xform[10] * c.Pts[i * 3 + 2] + c.Xform[11]));
+                        (float)(xf[0] * pts[i * 3] + xf[1] * pts[i * 3 + 1] + xf[2] * pts[i * 3 + 2] + xf[3]),
+                        (float)(xf[4] * pts[i * 3] + xf[5] * pts[i * 3 + 1] + xf[6] * pts[i * 3 + 2] + xf[7]),
+                        (float)(xf[8] * pts[i * 3] + xf[9] * pts[i * 3 + 1] + xf[10] * pts[i * 3 + 2] + xf[11]));
                     min = Vector3.ComponentMin(min, v);
                     max = Vector3.ComponentMax(max, v);
                     ctr += v;
                 }
-                else c.Sel[i] = 0;
             }
-            c.SelCount = n;
-            _renderer.SetSelection(c.Id, c.Sel);
-            if (n > 0)
+            ApplySelMask(c, hits);   // 框选标记（整帧替换语义——未命中点随 SetAll 清出，原逐点写 0 等价）
+            if (hits.Count > 0)
             {
-                total += n;
+                total += hits.Count;
                 aggMin = Vector3.ComponentMin(aggMin, min);
                 aggMax = Vector3.ComponentMax(aggMax, max);
                 aggC += ctr;
-                parts.Add($"{c.Id} {n:N0}");
-            }
-            if (n > 0)
-            {
-                ctr /= n;
+                parts.Add($"{c.Id} {hits.Count:N0}");
+                ctr /= hits.Count;
                 _bus.Publish(SelectionPayload.TopicCloudBox, new SelectionPayload(
                     SelectionKind.CloudBox, SelfId, null, null,
-                    $"[{c.Id}] {n:N0} 点",
+                    $"[{c.Id}] {hits.Count:N0} 点",
                     new double[] { min.X, min.Y, min.Z, max.X, max.Y, max.Z }));
             }
         }
@@ -1463,21 +1153,16 @@ public sealed class Cloud3DView : UserControl, IDisposable, IPanelParamsProvider
                             $"质心 ({aggC.X:F3}, {aggC.Y:F3}, {aggC.Z:F3}) 范围 X[{aggMin.X:F3}, {aggMax.X:F3}] Y[{aggMin.Y:F3}, {aggMax.Y:F3}] Z[{aggMin.Z:F3}, {aggMax.Z:F3}]";
         }
         else _selInfo.Text = "框选 0 点（范围内无点）";
-        UpdateStatsText();   // 选区变化 → 实体统计（选中率）事件驱动刷新
+        _params.UpdateStatsText();   // 选区变化 → 实体统计（选中率）事件驱动刷新（B3 迁 CloudParamsPanelController）
         Draw();
     }
 
     private void ClearSelection()
     {
-        foreach (var c in _clouds.Values)
-        {
-            if (c.SelCount == 0) continue;
-            Array.Clear(c.Sel);
-            c.SelCount = 0;
-            _renderer.SetSelection(c.Id, c.Sel);
-        }
+        foreach (var c in Document.Entities)
+            ApplySelMask(c, null);
         _selInfo.Text = "无（Ctrl+左键拖拽框选）";
-        UpdateStatsText();   // 选区清空 → 实体统计刷新
+        _params.UpdateStatsText();   // 选区清空 → 实体统计刷新（B3 迁 CloudParamsPanelController）
     }
 
     private void UpdateRubber(Point a, Point b)
@@ -1491,15 +1176,15 @@ public sealed class Cloud3DView : UserControl, IDisposable, IPanelParamsProvider
 
     private void UpdatePickMark()
     {
-        if (_pickedIndex < 0 || _pickedCloud is null || !_clouds.TryGetValue(_pickedCloud, out var c) ||
-            _pickedIndex >= c.Count)   // 同 Id 重发更小点云后旧索引越界——清引用防崩溃
+        if (_pickedIndex < 0 || _pickedCloud is null || Document.Find(_pickedCloud) is not { } c ||
+            _pickedIndex >= c.Frame.Count)   // 同 Id 重发更小点云后旧索引越界——清引用防崩溃
         {
             _pickedCloud = null;
             _pickedIndex = -1;
             _pickMark.IsVisible = false;
             return;
         }
-        var (sx, sy, z) = Project(c.Pts, c.Xform, _renderer.LastMvp, _pickedIndex);
+        var (sx, sy, z) = Project(c.Frame.Xyz, c.Transform, _renderer.LastMvp, _pickedIndex);
         if (double.IsNaN(sx) || sx < 0 || sx > 1 || sy < 0 || sy > 1)
         {
             _pickMark.IsVisible = false;
@@ -1586,7 +1271,7 @@ public sealed class Cloud3DView : UserControl, IDisposable, IPanelParamsProvider
         Draw();
     }
 
-    /// <summary>多边形闭合：对可见实体逐点屏幕投影 → 射线法判定 → Sel 标记（与框选同一后处理：
+    /// <summary>多边形闭合：对可见实体逐点屏幕投影 → 射线法判定 → 选区标记（与框选同一后处理：
     /// 高亮渲染 + 聚合信息 + CloudBox 广播 + _lastSelBounds 记录），随后 ⧉/✂ 即可提取/剔除。</summary>
     private void ApplyPolygonSelection()
     {
@@ -1603,45 +1288,44 @@ public sealed class Cloud3DView : UserControl, IDisposable, IPanelParamsProvider
         var aggMax = new Vector3(float.MinValue);
         var aggC = Vector3.Zero;
         var parts = new List<string>();
-        foreach (var c in _clouds.Values)
+        foreach (var c in Document.Entities)
         {
-            if (!_renderer.IsVisible(c.Id)) { Array.Clear(c.Sel); continue; }
+            if (!_renderer.IsVisible(c.Id)) { ApplySelMask(c, null); continue; }   // 隐藏实体选区清空（事件→渲染清高亮）
+            var pts = c.Frame.Xyz;
+            var xf = c.Transform;
             var min = new Vector3(float.MaxValue);
             var max = new Vector3(float.MinValue);
             var ctr = Vector3.Zero;
-            int n = 0;
-            for (int i = 0; i < c.Loaded; i += stride)
+            var hits = new List<int>();
+            for (int i = 0; i < LoadedOf(c); i += stride)
             {
-                var (sx, sy, _) = Project(c.Pts, c.Xform, m, i);
+                var (sx, sy, _) = Project(pts, xf, m, i);
                 bool hit = !double.IsNaN(sx) &&
                            CloudToolOps.PointInPolygon(poly, sx * _vpW / _scaling, sy * _vpH / _scaling);
                 if (hit)
                 {
-                    c.Sel[i] = 255;
-                    n++;
+                    hits.Add(i);
                     var v = new Vector3(
-                        (float)(c.Xform[0] * c.Pts[i * 3] + c.Xform[1] * c.Pts[i * 3 + 1] + c.Xform[2] * c.Pts[i * 3 + 2] + c.Xform[3]),
-                        (float)(c.Xform[4] * c.Pts[i * 3] + c.Xform[5] * c.Pts[i * 3 + 1] + c.Xform[6] * c.Pts[i * 3 + 2] + c.Xform[7]),
-                        (float)(c.Xform[8] * c.Pts[i * 3] + c.Xform[9] * c.Pts[i * 3 + 1] + c.Xform[10] * c.Pts[i * 3 + 2] + c.Xform[11]));
+                        (float)(xf[0] * pts[i * 3] + xf[1] * pts[i * 3 + 1] + xf[2] * pts[i * 3 + 2] + xf[3]),
+                        (float)(xf[4] * pts[i * 3] + xf[5] * pts[i * 3 + 1] + xf[6] * pts[i * 3 + 2] + xf[7]),
+                        (float)(xf[8] * pts[i * 3] + xf[9] * pts[i * 3 + 1] + xf[10] * pts[i * 3 + 2] + xf[11]));
                     min = Vector3.ComponentMin(min, v);
                     max = Vector3.ComponentMax(max, v);
                     ctr += v;
                 }
-                else c.Sel[i] = 0;
             }
-            c.SelCount = n;
-            _renderer.SetSelection(c.Id, c.Sel);
-            if (n > 0)
+            ApplySelMask(c, hits);   // 多边形标记（整帧替换语义，原逐点写 0/255 等价）
+            if (hits.Count > 0)
             {
-                total += n;
+                total += hits.Count;
                 aggMin = Vector3.ComponentMin(aggMin, min);
                 aggMax = Vector3.ComponentMax(aggMax, max);
                 aggC += ctr;
-                parts.Add($"{c.Id} {n:N0}");
-                ctr /= n;
+                parts.Add($"{c.Id} {hits.Count:N0}");
+                ctr /= hits.Count;
                 _bus.Publish(SelectionPayload.TopicCloudBox, new SelectionPayload(
                     SelectionKind.CloudBox, SelfId, null, null,
-                    $"[{c.Id}] 多边形 {n:N0} 点",
+                    $"[{c.Id}] 多边形 {hits.Count:N0} 点",
                     new double[] { min.X, min.Y, min.Z, max.X, max.Y, max.Z }));
             }
         }
@@ -1652,7 +1336,7 @@ public sealed class Cloud3DView : UserControl, IDisposable, IPanelParamsProvider
             _selInfo.Text = $"多边形选区 共 {total:N0} 点（{string.Join(" · ", parts)}）——⧉ 提取 / ✂ 剔除";
         }
         else _selInfo.Text = "多边形选区 0 点";
-        UpdateStatsText();   // 选区变化 → 实体统计（选中率）事件驱动刷新
+        _params.UpdateStatsText();   // 选区变化 → 实体统计（选中率）事件驱动刷新（B3 迁 CloudParamsPanelController）
         EndPolyMode();
         _ctx?.SetStatus($"多边形选区应用：{total:N0} 点（⧉ 提取 / ✂ 剔除）");
         Draw();
@@ -1670,9 +1354,9 @@ public sealed class Cloud3DView : UserControl, IDisposable, IPanelParamsProvider
         },
         ["选取"] = new()
         {
-            ("extract", "提取框内：把框选选中的点集生成为新点云实体（按当前抽稀间隔采样）", () => ExtractSelected(keepInside: true)),
-            ("crop", "剔除框内：把框选未选中的点集（框外）生成为新点云实体（原实体保留）", () => ExtractSelected(keepInside: false)),
-            ("boxcrop", "盒裁剪：轴对齐包围盒（实体局部坐标，预填当前包围盒）保留盒内/盒外点为新实体", BoxCropTool),
+            ("extract", "提取框内：把框选选中的点集生成为新点云实体（按当前抽稀间隔采样）", () => _toolRunner.ExtractSelected(keepInside: true)),
+            ("crop", "剔除框内：把框选未选中的点集（框外）生成为新点云实体（原实体保留）", () => _toolRunner.ExtractSelected(keepInside: false)),
+            ("boxcrop", "盒裁剪：轴对齐包围盒（实体局部坐标，预填当前包围盒）保留盒内/盒外点为新实体", _toolRunner.BoxCropTool),
             ("polygon", "多边形选取：左键依次加点、右键/Enter 闭合——选区内点高亮，之后 提取 / 剔除；Esc 取消当前多边形", TogglePoly),
         },
         ["量测"] = new()
@@ -1684,393 +1368,29 @@ public sealed class Cloud3DView : UserControl, IDisposable, IPanelParamsProvider
         ["配准"] = new()
         {
             ("regist", "点对配准：在两片点云上交替拾取对应点对（≥3 对）→ 刚体粗配准（RMS 进状态栏）→ 可再跑 ⚙「手动配准(ICP)」精配；左键拾取、右键/Enter 应用、Esc 退出", ToggleRegist),
-            ("match", "质心对齐：把移动实体平移到基准实体质心重合（粗配准第一步；配对点拾取/ICP 前用）", MatchCentersTool),
+            ("match", "质心对齐：把移动实体平移到基准实体质心重合（粗配准第一步；配对点拾取/ICP 前用）", _toolRunner.MatchCentersTool),
         },
         ["处理"] = new()
         {
-            ("random", "随机下采样：按比例均匀随机保留点（新实体；大数据先抽稀再做去噪/对比）", RandomSampleTool),
-            ("outlier", "离群点滤波：半径邻域计数不足的点剔除（新实体=内点；悬浮提示含调参建议）", OutlierTool),
-            ("clip", "平面分割：RANSAC 提取最大平面——平面点集/残差点集各成新实体（悬浮提示含调参建议）", RansacTool),
-            ("merge", "合并实体：把全部可见已加载实体按世界坐标合并为一个新实体", MergeTool),
-            ("transform", "变换工具：平移/三轴旋转/指定轴缩放/镜像（叠加到实体当前变换，数据树可看 4×4）", TransformTool),
-            ("normal", "法线估计+光照：半径邻域 PCA 逐点法线 → Lambert 光照显示（立体感；再点关闭光照）", NormalsTool),
-            ("heightmap", "高度图：点云按 XY 网格聚合高度 → jet 色带图发布到 2D 工作台联动显示", HeightMapTool),
-            ("voxel", "体素抽稀：确定性每体素取首点（本地处理；与算子库质心版语义不同）", VoxelSampleTool),
+            ("random", "随机下采样：按比例均匀随机保留点（新实体；大数据先抽稀再做去噪/对比）", _toolRunner.RandomSampleTool),
+            ("outlier", "离群点滤波：半径邻域计数不足的点剔除（新实体=内点；悬浮提示含调参建议）", _toolRunner.OutlierTool),
+            ("clip", "平面分割：RANSAC 提取最大平面——平面点集/残差点集各成新实体（悬浮提示含调参建议）", _toolRunner.RansacTool),
+            ("merge", "合并实体：把全部可见已加载实体按世界坐标合并为一个新实体", _toolRunner.MergeTool),
+            ("transform", "变换工具：平移/三轴旋转/指定轴缩放/镜像（叠加到实体当前变换，数据树可看 4×4）", _toolRunner.TransformTool),
+            ("normal", "法线估计+光照：半径邻域 PCA 逐点法线 → Lambert 光照显示（立体感；再点关闭光照）", _toolRunner.NormalsTool),
+            ("heightmap", "高度图：点云按 XY 网格聚合高度 → jet 色带图发布到 2D 工作台联动显示", _toolRunner.HeightMapTool),
+            ("voxel", "体素抽稀：确定性每体素取首点（本地处理；与算子库质心版语义不同）", _toolRunner.VoxelSampleTool),
         },
         ["文件"] = new()
         {
-            ("import", "导入点云：PLY（ascii/binary）或 XYZ/CSV 文本 → 新实体", ImportTool),
-            ("export", "导出点云：当前实体保存为 PLY（含 RGB）或 XYZ/CSV 文件", ExportTool),
+            ("import", "导入点云：PLY（ascii/binary）或 XYZ/CSV 文本 → 新实体", _toolRunner.ImportTool),
+            ("export", "导出点云：当前实体保存为 PLY（含 RGB）或 XYZ/CSV 文件", _toolRunner.ExportTool),
         },
         ["算子"] = new()
         {
             ("operator", "算子工具：直接调用算子库 Point3D 算子（体素抽稀/平面量测/圆孔量测/剖面量测/点云对比…）作用于当前实体", () => { }),
         },
     };
-
-    /// <summary>按组序渲染工具条：快照固定首位 + 各组 Border（左缘拖拽把手 grip）+ 组间 hairline 分隔。
-    /// 算子组的按钮用下拉菜单（BuildToolMenu）。</summary>
-    private void BuildToolbar(StackPanel toolbar)
-    {
-        // 保留快照按钮（固定首位不参与分组拖动）；清掉旧组 Border 与分隔线
-        var keep = toolbar.Children.Where(c => c is Button).ToList();
-        toolbar.Children.Clear();
-        foreach (var k in keep) toolbar.Children.Add(k);
-        if (keep.Count > 0) toolbar.Children.Add(BuildToolSeparator());
-        var factories = GroupFactories();
-        var groups = _groupOrder.Where(factories.ContainsKey).Where(g => !_hiddenGroups.Contains(g)).ToList();
-
-        for (int gi = 0; gi < groups.Count; gi++)
-        {
-            var name = groups[gi];
-            if (gi > 0) toolbar.Children.Add(BuildToolSeparator());
-
-            var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 2 };
-            var panel = new Border
-            {
-                Child = row,
-                CornerRadius = new CornerRadius(6),
-                Padding = new Thickness(2, 1),
-                Tag = name,
-            };
-            panel.ContextMenu = BuildGroupContextMenu(name);
-
-            // 拖拽把手（组头竖点 ⋮⋮）：拖动排序入口；ToolTip 带组名
-            var grip = new Border
-            {
-                Width = 7,
-                Margin = new Thickness(0, 2, 2, 2),
-                Background = new SolidColorBrush(Color.FromArgb(0x30, 0xFF, 0xFF, 0xFF)),
-                CornerRadius = new CornerRadius(2),
-                Cursor = new Cursor(StandardCursorType.SizeAll),
-            };
-            ToolTip.SetTip(grip, $"「{name}」组——按住拖动可整组排序");
-            grip.PointerPressed += (_, e) =>
-            {
-                if (!e.GetCurrentPoint(grip).Properties.IsLeftButtonPressed) return;
-                _dragGroup = name;
-                _dragStartIndex = _groupOrder.IndexOf(name);
-                e.Pointer.Capture(toolbar);
-                e.Handled = true;
-            };
-            row.Children.Add(grip);
-
-            foreach (var (icon, tip, click) in factories[name])
-            {
-                if (icon == "operator")
-                {
-                    var b = new Button
-                    {
-                        Classes = { "toolBtn" },
-                        Content = ToolIcons.Make("operator", 14),
-                        Width = 28, Height = 26, Padding = new Thickness(0),
-                        HorizontalContentAlignment = HorizontalAlignment.Center,
-                        VerticalContentAlignment = VerticalAlignment.Center,
-                        Opacity = 0.82,
-                        Cursor = new Cursor(StandardCursorType.Hand),
-                    };
-                    b.PointerEntered += (_, _) => b.Opacity = 1.0;
-                    b.PointerExited += (_, _) => b.Opacity = 0.82;
-                    ToolTip.SetTip(b, tip);
-                    b.Click += (_, _) => OpenOperatorMenu();
-                    _toolOpsBtn = b;
-                    row.Children.Add(b);
-                    continue;
-                }
-
-                // ToolTip 追加快捷键标注（从 CloudHotkeys.Bindings 反查键位文本）
-                var btnTip = tip;
-                if (IconAction.TryGetValue(icon, out var act))
-                {
-                    var kb = Array.Find(CloudHotkeys.Bindings, b => b.Action == act);
-                    if (kb.Keys is not null && tip.IndexOf('(') < 0) btnTip = $"{tip}（{kb.Keys}）";
-                }
-                var btn = BuildToolButton(icon, btnTip, click);
-                // toggle 按钮重建后按当前模式恢复激活态底色
-                var isActive = (btn == _measureBtn && _measureMode) ||
-                               (btn == _polyBtn && _polyMode) ||
-                               (btn == _registBtn && _registMode) ||
-                               (btn == _lockPitchBtn && _lockPitch);
-                // 字段刷新（工厂重建后引用必须指向新控件）
-                if (icon == "measure") { _measureBtn = btn; isActive = _measureMode; }
-                else if (icon == "polygon") { _polyBtn = btn; isActive = _polyMode; }
-                else if (icon == "regist") { _registBtn = btn; isActive = _registMode; }
-                else if (icon == "lockpitch") { _lockPitchBtn = btn; isActive = _lockPitch; }
-                if (isActive)
-                {
-                    var tint = icon switch
-                    {
-                        "measure" => ActiveTintYellow,
-                        "polygon" => ActiveTintPurple,
-                        "regist" => ActiveTintMagenta,
-                        "lockpitch" => ActiveTintBlue,
-                        _ => (Brush?)null,
-                    };
-                    if (tint is not null) btn.Background = tint;
-                }
-                row.Children.Add(btn);
-            }
-            toolbar.Children.Add(panel);
-        }
-        toolbarSelf = toolbar;
-    }
-
-    // ===== 组拖拽状态机（容器级：grip 启动 → 移动>5px 拖组 → 实时重排预览 → 松手持久化） =====
-
-    private void AttachToolbarDragHandlers(StackPanel toolbar)
-    {
-        toolbar.PointerMoved += (_, e) =>
-        {
-            if (_dragGroup is null) return;
-            var pos = e.GetPosition(toolbar);
-            // 实时重排预览：按指针 x 找落点组索引，把拖组 Border 挪过去
-            var borders = toolbar.Children.OfType<Border>().Where(b => b.Tag is string).ToList();
-            int from = borders.FindIndex(b => (string)b.Tag! == _dragGroup);
-            if (from < 0) return;
-            int to = from;
-            for (int i = 0; i < borders.Count; i++)
-            {
-                if (i == from) continue;
-                var c = borders[i].Bounds.Center.X;
-                if (pos.X < c) { to = i; break; }
-                to = i + (pos.X > c ? 1 : 0);
-            }
-            to = Math.Clamp(to, 0, borders.Count - 1);
-            if (to != from)
-            {
-                var fromCtrl = borders[from];
-                toolbar.Children.Remove(fromCtrl);
-                // Remove 后重查目标 Border 的实际索引（分隔线穿插 filtered 与 Children 索引不一致）
-                int idxTo = toolbar.Children.IndexOf(borders[to]);
-                toolbar.Children.Insert(idxTo, fromCtrl);
-            }
-            e.Handled = true;
-        };
-
-        toolbar.PointerReleased += (_, e) =>
-        {
-            if (_dragGroup is null) return;
-            // 视觉顺序 → 组序持久化
-            var visual = toolbar.Children.OfType<Border>()
-                          .Where(b => b.Tag is string).Select(b => (string)b.Tag!).ToList();
-            _groupOrder.Clear();
-            _groupOrder.AddRange(visual);
-            SaveToolOrder();
-            _dragGroup = null;
-            _dragStartIndex = -1;
-            _ctx?.SetStatus($"工具条顺序已保存（{_groupOrder.Count} 组）——「{string.Join(" · ", _groupOrder)}」");
-            e.Handled = true;
-        };
-
-        toolbar.PointerCaptureLost += (_, _) => { _dragGroup = null; };
-    }
-
-    private void LoadToolOrder()
-    {
-        if (_orderPath is null || !File.Exists(_orderPath)) return;   // 豁免：路径未解析=非宿主环境；文件不存在=首次运行无配置（W4 审计）
-        try
-        {
-            using var doc = System.Text.Json.JsonDocument.Parse(File.ReadAllText(_orderPath));
-            if (doc.RootElement.TryGetProperty("Order", out var arr) && arr.ValueKind == System.Text.Json.JsonValueKind.Array)
-            {
-                var saved = arr.EnumerateArray().Select(x => x.GetString() ?? "").Where(x => x.Length > 0).ToList();
-                // 已保存序在前（交集保持），未登记组按默认序续后
-                var merged = saved.Where(_groupOrder.Contains).ToList();
-                foreach (var g in _groupOrder)
-                    if (!merged.Contains(g)) merged.Add(g);
-                _groupOrder.Clear();
-                _groupOrder.AddRange(merged);
-            }
-            if (doc.RootElement.TryGetProperty("Hidden", out var hid) && hid.ValueKind == System.Text.Json.JsonValueKind.Array)
-                foreach (var h in hid.EnumerateArray())
-                    if (h.GetString() is { Length: > 0 } hg) _hiddenGroups.Add(hg);
-        }
-        catch (Exception ex) { _ctx?.SetStatus($"工具条顺序解析失败：{ex.Message}"); }
-    }
-
-    private void SaveToolOrder()
-    {
-        if (_orderPath is null) return;   // 豁免：路径未解析=非宿主环境（W4 审计）
-        try
-        {
-            Directory.CreateDirectory(System.IO.Path.GetDirectoryName(_orderPath)!);
-            var json = System.Text.Json.JsonSerializer.Serialize(
-                new System.Collections.Generic.Dictionary<string, object?>
-                {
-                    ["Order"] = _groupOrder,
-                    ["Hidden"] = _hiddenGroups.ToList(),
-                },
-                new System.Text.Json.JsonSerializerOptions { WriteIndented = true, Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping });
-            File.WriteAllText(_orderPath, json);
-        }
-        catch (Exception ex) { _ctx?.SetStatus($"工具条顺序保存失败：{ex.Message}"); }
-    }
-
-    /// <summary>组 Border 右键菜单：隐藏本组 / 显示隐藏组（子菜单逐组恢复+全部显示）/
-    /// 上移 / 下移 / 重置默认顺序（显示全部+清 Hidden）。恢复=从 _hiddenGroups 移除，SaveToolOrder 写回 Hidden 字段。</summary>
-    private ContextMenu BuildGroupContextMenu(string name)
-    {
-        var menu = new ContextMenu();
-        var hide = new MenuItem { Header = $"隐藏「{name}」" };
-        hide.Click += (_, _) =>
-        {
-            _hiddenGroups.Add(name);
-            SaveToolOrder();
-            BuildToolbar(toolbarSelf!);
-            _ctx?.SetStatus($"已隐藏「{name}」组——右键其他组 → 显示隐藏组 可逐组恢复");
-        };
-        menu.Items.Add(hide);
-
-        // 显示隐藏组：_hiddenGroups 非空时子菜单逐组列出（点击=移除+持久化+重建），空则禁用
-        var showHidden = new MenuItem { Header = "显示隐藏组", IsEnabled = _hiddenGroups.Count > 0 };
-        foreach (var g in _hiddenGroups.ToList())   // 快照：Click 回调晚于菜单构建，避免迭代中集合被改
-        {
-            var hidden = g;
-            var item = new MenuItem { Header = hidden };
-            item.Click += (_, _) =>
-            {
-                _hiddenGroups.Remove(hidden);
-                SaveToolOrder();
-                BuildToolbar(toolbarSelf!);
-                _ctx?.SetStatus($"已恢复「{hidden}」组显示");
-            };
-            showHidden.Items.Add(item);
-        }
-        if (_hiddenGroups.Count > 0)
-        {
-            var showAll = new MenuItem { Header = "全部显示" };
-            showAll.Click += (_, _) =>
-            {
-                _hiddenGroups.Clear();
-                SaveToolOrder();
-                BuildToolbar(toolbarSelf!);
-                _ctx?.SetStatus($"已显示全部 {_groupOrder.Count} 组");
-            };
-            showHidden.Items.Add(showAll);
-        }
-        menu.Items.Add(showHidden);
-        var moveUp = new MenuItem { Header = "上移", IsEnabled = _groupOrder.IndexOf(name) > 0 };
-        moveUp.Click += (_, _) =>
-        {
-            int i = _groupOrder.IndexOf(name);
-            if (i <= 0) return;
-            (_groupOrder[i - 1], _groupOrder[i]) = (_groupOrder[i], _groupOrder[i - 1]);
-            SaveToolOrder();
-            BuildToolbar(toolbarSelf!);
-        };
-        var moveDown = new MenuItem { Header = "下移", IsEnabled = _groupOrder.IndexOf(name) < _groupOrder.Count - 1 };
-        moveDown.Click += (_, _) =>
-        {
-            int i = _groupOrder.IndexOf(name);
-            if (i < 0 || i >= _groupOrder.Count - 1) return;
-            (_groupOrder[i + 1], _groupOrder[i]) = (_groupOrder[i], _groupOrder[i + 1]);
-            SaveToolOrder();
-            BuildToolbar(toolbarSelf!);
-        };
-        menu.Items.Add(moveUp);
-        menu.Items.Add(moveDown);
-        var reset = new MenuItem { Header = "重置默认顺序并显示全部" };
-        reset.Click += (_, _) =>
-        {
-            _hiddenGroups.Clear();
-            _groupOrder.Clear();
-            _groupOrder.AddRange(new[] { "视图", "选取", "量测", "配准", "处理", "文件", "算子" });
-            SaveToolOrder();
-            BuildToolbar(toolbarSelf!);
-            _ctx?.SetStatus("工具条已重置为默认分组顺序（全部显示）");
-        };
-        menu.Items.Add(reset);
-        return menu;
-    }
-
-    private StackPanel? toolbarSelf;   // 工具条容器引用（组右键菜单重建用）
-
-    /// <summary>工具按钮（Apple 底座）：矢量线条图标 + 透明底座 + hover 高亮（伪类样式在 ctor 注册）。</summary>
-    private Button BuildToolButton(string iconKey, string tip, Action click)
-    {
-        var b = new Button
-        {
-            Classes = { "ghost" },
-            Content = ToolIcons.Make(iconKey, 14),
-            Width = 28, Height = 26, Padding = new Thickness(0),
-            HorizontalContentAlignment = HorizontalAlignment.Center,
-            VerticalContentAlignment = VerticalAlignment.Center,
-            Cursor = new Cursor(StandardCursorType.Hand),
-        };
-        b.Opacity = 0.82;   // Apple 手感：默认微暗、hover 变亮（图标独立 Opacity，不与激活态底色冲突）
-        b.PointerEntered += (_, _) => b.Opacity = 1.0;
-        b.PointerExited += (_, _) => b.Opacity = 0.82;
-        ToolTip.SetTip(b, tip);
-        b.Click += (_, _) => click();
-        return b;
-    }
-
-    private static Border BuildToolSeparator() => new()
-    {
-        Width = 1, Height = 16, Margin = new Thickness(5, 0),
-        Background = new SolidColorBrush(Color.FromArgb(0x30, 0xFF, 0xFF, 0xFF)),
-        VerticalAlignment = VerticalAlignment.Center,
-    };
-
-    /// <summary>按当前框选选区生成新点云实体：keepInside=true 取选中点（提取），false 取未选中点（剔除框内=保留框外）。
-    /// 按 EffStride 采样语义（与框选一致）；每个来源实体各出一个新实体（Xform/样式随源复制，渲染即所见）。</summary>
-    private void ExtractSelected(bool keepInside)
-    {
-        var sources = _clouds.Values.Where(c => c.SelCount > 0 && c.Loaded > 0).ToList();
-        if (sources.Count == 0)
-        {
-            _ctx?.SetStatus("提取/剔除需要先框选：Ctrl+左键拖拽框选后重试");
-            return;
-        }
-
-        var created = new List<string>();
-        foreach (var c in sources)
-        {
-            int stride = EffStride;
-            var keep = new List<int>();
-            for (int i = 0; i < c.Loaded; i += stride)
-                if ((c.Sel[i] == 255) == keepInside) keep.Add(i);
-            if (keep.Count == 0) continue;
-
-            var pts = new float[keep.Count * 3];
-            for (int k = 0; k < keep.Count; k++)
-            {
-                pts[k * 3] = c.Pts[keep[k] * 3];
-                pts[k * 3 + 1] = c.Pts[keep[k] * 3 + 1];
-                pts[k * 3 + 2] = c.Pts[keep[k] * 3 + 2];
-            }
-            byte[]? col = null;
-            if (c.Col is not null)
-            {
-                col = new byte[keep.Count * 3];
-                for (int k = 0; k < keep.Count; k++)
-                {
-                    col[k * 3] = c.Col[keep[k] * 3];
-                    col[k * 3 + 1] = c.Col[keep[k] * 3 + 1];
-                    col[k * 3 + 2] = c.Col[keep[k] * 3 + 2];
-                }
-            }
-
-            var id = $"{c.Id}·{(keepInside ? "提取" : "剔除")}#{_toolSeq++}";
-            SetCloud(keep.Count, pts, col, "工具", id, keepCamera: true);   // 对比场景：不重置视角
-            if (_clouds.TryGetValue(id, out var nu))
-            {
-                nu.Xform = (double[])c.Xform.Clone();          // 渲染即所见：子集沿用源实体变换
-                nu.ColorMode = c.ColorMode;
-                nu.PointSize = c.PointSize;
-                nu.SingleColor = c.SingleColor;
-                _renderer.SetEntityTransform(id, nu.Xform);
-                _renderer.SetEntityStyle(id, nu.ColorMode, nu.PointSize, nu.SingleColor);
-            }
-            created.Add($"{id}({keep.Count:N0})");
-        }
-
-        ClearSelection();
-        _ctx?.SetStatus(created.Count > 0
-            ? $"{(keepInside ? "提取框内" : "剔除框内")}完成：{string.Join("、", created)}"
-            : "选区内无可保留的点");
-        Draw();
-    }
 
     /// <summary>拾取成功后进入量测流水（_measureMode 时）：第一点挂起；第二点成折线；后续拾取续段（右键/Enter 结束当前折线）。</summary>
     private void MeasureCapture(string cloudId, int index)
@@ -2155,12 +1475,12 @@ public sealed class Cloud3DView : UserControl, IDisposable, IPanelParamsProvider
     /// <summary>点（局部坐标）经实体变换后的世界坐标；实体不存在/索引越界返回 null。</summary>
     private Vector3? WorldOf(string cloudId, int index)
     {
-        if (!_clouds.TryGetValue(cloudId, out var c) || index < 0 || index >= c.Count) return null;
-        float x = c.Pts[index * 3], y = c.Pts[index * 3 + 1], z = c.Pts[index * 3 + 2];
+        if (Document.Find(cloudId) is not { } c || index < 0 || index >= c.Frame.Count) return null;
+        float x = c.Frame.Xyz[index * 3], y = c.Frame.Xyz[index * 3 + 1], z = c.Frame.Xyz[index * 3 + 2];
         return new Vector3(
-            (float)(c.Xform[0] * x + c.Xform[1] * y + c.Xform[2] * z + c.Xform[3]),
-            (float)(c.Xform[4] * x + c.Xform[5] * y + c.Xform[6] * z + c.Xform[7]),
-            (float)(c.Xform[8] * x + c.Xform[9] * y + c.Xform[10] * z + c.Xform[11]));
+            (float)(c.Transform[0] * x + c.Transform[1] * y + c.Transform[2] * z + c.Transform[3]),
+            (float)(c.Transform[4] * x + c.Transform[5] * y + c.Transform[6] * z + c.Transform[7]),
+            (float)(c.Transform[8] * x + c.Transform[9] * y + c.Transform[10] * z + c.Transform[11]));
     }
 
     /// <summary>量测清单变化后重建覆盖层控件（每折线 = 各段线 + 末点总长标签；位置在 Draw→UpdateMeasurements 每帧重投影）。</summary>
@@ -2248,264 +1568,6 @@ public sealed class Cloud3DView : UserControl, IDisposable, IPanelParamsProvider
         _measureInfo.Text = string.Join('\n', parts);
     }
 
-    /// <summary>盒裁剪工具：轴对齐包围盒（实体局部坐标）保留盒内/盒外点为新实体。纯本地数学（不走 DLL）。</summary>
-    private async void BoxCropTool()
-    {
-        var src = _clouds.Values.FirstOrDefault(c => c.SelCount > 0 && c.Loaded > 0)
-                  ?? _clouds.Values.FirstOrDefault(c => _renderer.IsVisible(c.Id) && c.Loaded > 0)
-                  ?? _clouds.Values.FirstOrDefault(c => c.Loaded > 0);
-        if (src is null) { _ctx?.SetStatus("盒裁剪需要先有加载完成的点云实体"); return; }
-
-        var b = src.BoundsMin;
-        var bx = src.BoundsMax;
-        var boxOp = new CloudToolOps.ToolOp
-        {
-            Id = "tool.boxcrop",
-            Name = $"盒裁剪 · {src.Id}",
-            Description = "轴对齐盒裁剪（实体局部坐标；已预填当前包围盒）：保留盒内或盒外点为新实体",
-            DllPath = "", Entry = "",
-            Params = new[]
-            {
-                new CloudToolOps.ToolParam { Name = "min_x", Label = "最小 X", Type = "number", Default = b.X.ToString("F3", CultureInfo.InvariantCulture) },
-                new CloudToolOps.ToolParam { Name = "min_y", Label = "最小 Y", Type = "number", Default = b.Y.ToString("F3", CultureInfo.InvariantCulture) },
-                new CloudToolOps.ToolParam { Name = "min_z", Label = "最小 Z", Type = "number", Default = b.Z.ToString("F3", CultureInfo.InvariantCulture) },
-                new CloudToolOps.ToolParam { Name = "max_x", Label = "最大 X", Type = "number", Default = bx.X.ToString("F3", CultureInfo.InvariantCulture) },
-                new CloudToolOps.ToolParam { Name = "max_y", Label = "最大 Y", Type = "number", Default = bx.Y.ToString("F3", CultureInfo.InvariantCulture) },
-                new CloudToolOps.ToolParam { Name = "max_z", Label = "最大 Z", Type = "number", Default = bx.Z.ToString("F3", CultureInfo.InvariantCulture) },
-                new CloudToolOps.ToolParam { Name = "keep_outside", Label = "保留盒外", Type = "bool", Default = "false", Description = "勾选 = 保留盒外点（剔除盒内）；不勾 = 保留盒内点" },
-            },
-        };
-
-        var win = TopLevel.GetTopLevel(this) as Window;
-        ToolParamResult? res;
-        try { res = await ToolParamDialog.ShowAsync(win, boxOp); }
-        catch (Exception ex) { _ctx?.SetStatus($"工具对话框打开失败：{ex.Message}"); return; }
-        if (res is null) return;   // 豁免：取消=用户意图，无需反馈（W4 审计）
-
-        double Get(string name) => Convert.ToDouble(res.Values[Array.FindIndex(boxOp.Params, p => p.Name == name)], CultureInfo.InvariantCulture);
-        bool keepInside = Convert.ToBoolean(res.Values[^1]) == false;   // keep_outside 取反
-        var keep = CloudToolOps.SelectBoxInterior(src.Pts, src.Loaded,
-            Get("min_x"), Get("min_y"), Get("min_z"), Get("max_x"), Get("max_y"), Get("max_z"),
-            keepInside);
-        if (keep.Count == 0) { _ctx?.SetStatus("盒内/盒外无可保留的点（检查盒范围）"); return; }
-
-        var pts = new float[keep.Count * 3];
-        for (int k = 0; k < keep.Count; k++)
-        {
-            pts[k * 3] = src.Pts[keep[k] * 3];
-            pts[k * 3 + 1] = src.Pts[keep[k] * 3 + 1];
-            pts[k * 3 + 2] = src.Pts[keep[k] * 3 + 2];
-        }
-        byte[]? col = null;
-        if (src.Col is not null)
-        {
-            col = new byte[keep.Count * 3];
-            for (int k = 0; k < keep.Count; k++)
-            {
-                col[k * 3] = src.Col[keep[k] * 3];
-                col[k * 3 + 1] = src.Col[keep[k] * 3 + 1];
-                col[k * 3 + 2] = src.Col[keep[k] * 3 + 2];
-            }
-        }
-
-        var id = $"{src.Id}·盒裁#{_toolSeq++}";
-        SetCloud(keep.Count, pts, col, "工具", id, keepCamera: true);
-        if (_clouds.TryGetValue(id, out var nu))
-        {
-            nu.Xform = (double[])src.Xform.Clone();
-            nu.ColorMode = src.ColorMode;
-            nu.PointSize = src.PointSize;
-            nu.SingleColor = src.SingleColor;
-            _renderer.SetEntityTransform(id, nu.Xform);
-            _renderer.SetEntityStyle(id, nu.ColorMode, nu.PointSize, nu.SingleColor);
-        }
-        _ctx?.SetStatus($"盒裁剪完成：{id}({keep.Count:N0} 点，{(keepInside ? "盒内" : "盒外")})");
-        Draw();
-    }
-
-    /// <summary>算子工具菜单：每次打开从算子库目录重扫（alg 侧更新即时可见）。</summary>
-    private ContextMenu BuildToolMenu()
-    {
-        var dir = ResolveAlgDir();
-        var ops = CloudToolOps.LoadFromDir(dir, m => _ctx?.SetStatus(m));
-        var menu = new ContextMenu();
-        if (ops.Count == 0)
-        {
-            menu.Items.Add(new MenuItem { Header = "（算子库无可用 Point3D 算子）", IsEnabled = false });
-            return menu;
-        }
-        foreach (var op in ops)
-        {
-            var item = new MenuItem
-            {
-                Header = op.Name,
-                Tag = op,
-            };
-            if (!string.IsNullOrWhiteSpace(op.Description)) ToolTip.SetTip(item, op.Description);
-            item.Click += (_, _) => RunToolOp(op);
-            menu.Items.Add(item);
-        }
-        return menu;
-    }
-
-    /// <summary>算子库目录：comdll/algo/AlgProject（插件目录 comdll/ui/Cloud3D → 仓库根 → comdll）。</summary>
-    private static string ResolveAlgDir()
-    {
-        var pluginDir = AppContext.BaseDirectory;                       // …/comdll/ui/Cloud3D/
-        var root = System.IO.Path.GetFullPath(System.IO.Path.Combine(pluginDir, "..", "..", ".."));
-        return System.IO.Path.Combine(root, "comdll", "algo", "AlgProject");
-    }
-
-    // ==================== 工具：随机采样 / 去噪 / 合并 / 导入 / 导出 ====================
-
-    /// <summary>工具产出实体的通用落库：子集/处理结果沿用源实体的变换与样式，视角不重置。</summary>
-    private void AddToolEntity(string id, CloudPayload p, CloudData? styleFrom)
-    {
-        SetCloud(p.Count, p.Points, p.ColorsRgb, p.Source ?? "工具", id, keepCamera: true);
-        var created = _clouds.TryGetValue(id, out var cd) ? cd : null;
-        if (created is not null) PushAddUndo(created);   // 新建类操作入 Undo 栈（Ctrl+Z 删除该实体）
-        if (styleFrom is not null && _clouds.TryGetValue(id, out var nu))
-        {
-            nu.Xform = (double[])styleFrom.Xform.Clone();
-            nu.ColorMode = styleFrom.ColorMode;
-            nu.PointSize = styleFrom.PointSize;
-            nu.SingleColor = styleFrom.SingleColor;
-            _renderer.SetEntityTransform(id, nu.Xform);
-            _renderer.SetEntityStyle(id, nu.ColorMode, nu.PointSize, nu.SingleColor);
-        }
-    }
-
-    /// <summary>变换工具：平移/绕 Z 旋转/缩放/镜像叠加到实体当前变换（原点=实体局部原点；可多次叠加）。</summary>
-    private async void TransformTool()
-    {
-        var src = PickWorkingEntity();
-        if (src is null) { _ctx?.SetStatus("变换工具需要先有加载完成的点云实体"); return; }
-        var op = new CloudToolOps.ToolOp
-        {
-            Id = "tool.xform", Name = $"变换 · {src.Id}",
-            Description = "把平移/绕 Z 旋转/统一缩放/镜像叠加到实体当前变换（多次调用可累乘；数据树详情区可看 4×4 矩阵）",
-            DllPath = "", Entry = "",
-            Params = new[]
-            {
-                new CloudToolOps.ToolParam { Name = "translate_x", Label = "平移 X", Type = "number", Default = "0" },
-                new CloudToolOps.ToolParam { Name = "translate_y", Label = "平移 Y", Type = "number", Default = "0" },
-                new CloudToolOps.ToolParam { Name = "translate_z", Label = "平移 Z", Type = "number", Default = "0" },
-                new CloudToolOps.ToolParam { Name = "rotate_x", Label = "绕X旋转(度)", Type = "number", Default = "0", Min = -360, Max = 360 },
-                new CloudToolOps.ToolParam { Name = "rotate_y", Label = "绕Y旋转(度)", Type = "number", Default = "0", Min = -360, Max = 360 },
-                new CloudToolOps.ToolParam { Name = "rotate_z", Label = "绕Z旋转(度)", Type = "number", Default = "0", Min = -360, Max = 360 },
-                new CloudToolOps.ToolParam { Name = "scale_x", Label = "缩放 X", Type = "number", Default = "1", Min = 0.001, Max = 10000 },
-                new CloudToolOps.ToolParam { Name = "scale_y", Label = "缩放 Y", Type = "number", Default = "1", Min = 0.001, Max = 10000 },
-                new CloudToolOps.ToolParam { Name = "scale_z", Label = "缩放 Z", Type = "number", Default = "1", Min = 0.001, Max = 10000 },
-                new CloudToolOps.ToolParam { Name = "mirror_x", Label = "镜像 X", Type = "bool", Default = "false" },
-                new CloudToolOps.ToolParam { Name = "mirror_y", Label = "镜像 Y", Type = "bool", Default = "false" },
-                new CloudToolOps.ToolParam { Name = "mirror_z", Label = "镜像 Z", Type = "bool", Default = "false" },
-                new CloudToolOps.ToolParam { Name = "reset_first", Label = "先重置变换", Type = "bool", Default = "false", Description = "勾选 = 忽略实体当前变换，从单位阵开始叠加（恢复原始坐标）" },
-            },
-        };
-        var win = TopLevel.GetTopLevel(this) as Window;
-        ToolParamResult? res;
-        try { res = await ToolParamDialog.ShowAsync(win, op); }
-        catch (Exception ex) { _ctx?.SetStatus($"工具对话框打开失败：{ex.Message}"); return; }
-        if (res is null) return;   // 豁免：取消=用户意图，无需反馈（W4 审计）
-
-        double v(int i) => Convert.ToDouble(res!.Values[i], CultureInfo.InvariantCulture);
-        bool bv(int i) => Convert.ToBoolean(res!.Values[i]);
-        // 全默认检测按索引直接判定（0-2=平移 0、3-5=旋转 0、6-8=缩放 1）
-        bool changed = false;
-        for (int i = 0; i < 9 && !changed; i++)
-        {
-            double expect = i < 3 ? 0 : i < 6 ? 0 : 1;
-            if (Math.Abs(v(i) - expect) > 1e-9) changed = true;
-        }
-        if (!changed && !bv(9) && !bv(10) && !bv(11) && !bv(12))
-        {
-            _ctx?.SetStatus("变换未改动（全默认值）");
-            return;
-        }
-        try
-        {
-            var xformBefore = (double[])src.Xform.Clone();
-            var newXform = CloudToolOps.ComposeTransform(src.Xform,
-                v(0), v(1), v(2), v(3), v(4), v(5), v(6), v(7), v(8), bv(9), bv(10), bv(11), bv(12));
-            src.Xform = newXform;
-            _renderer.SetEntityTransform(src.Id, src.Xform);
-            // 变换入 Undo 栈（before=变换前快照 / after=变换后快照 → Ctrl+Z 恢复姿态）
-            var ue = new CloudUndo.UndoEntry { Description = $"变换「{src.Id}」" };
-            var beforeSnap = CaptureSnapshot(src);
-            beforeSnap.Xform = xformBefore;
-            ue.UndoSnapshots.Add(beforeSnap);
-            ue.RedoSnapshots.Add(CaptureSnapshot(src));
-            _undo.Push(ue);
-            Draw();
-            CloudsChanged?.Invoke();
-            _ctx?.SetStatus($"变换已应用：{src.Id}（平移 ({v(0):F3}, {v(1):F3}, {v(2):F3}) · 旋转 ({v(3):F1}, {v(4):F1}, {v(5):F1})° · 缩放 ({v(6):F3}, {v(7):F3}, {v(8):F3}){(bv(9) ? " · 镜像X" : "")}{(bv(10) ? " · 镜像Y" : "")}{(bv(11) ? " · 镜像Z" : "")}{(bv(12) ? " · 已重置" : "")}）");
-        }
-        catch (Exception ex) { _ctx?.SetStatus($"变换失败：{ex.Message}"); }
-    }
-
-    /// <summary>平面分割工具：RANSAC 提取最大平面——平面点集/残差各成新实体（基面提取、去背景常用）。</summary>
-    private async void RansacTool()
-    {
-        var src = PickWorkingEntity();
-        if (src is null) { _ctx?.SetStatus("此工具需要先有加载完成的点云实体"); return; }
-        if (src.Loaded > 20_000_000)
-        {
-            _ctx?.SetStatus($"平面分割迭代成本 O(次数×点数)——当前 {src.Loaded:N0} 点太大，请先 🎲 抽稀（建议 ≤2000 万）");
-            return;
-        }
-        var diag = (src.BoundsMax - src.BoundsMin).Length;
-        var op = new CloudToolOps.ToolOp
-        {
-            Id = "tool.ransac", Name = $"平面分割 · {src.Id}",
-            Description = "RANSAC 提取最大平面：平面点集/残差点集各成新实体（基面提取/去背景）。距离阈值=点到平面的判内距离；迭代越多越稳",
-            DllPath = "", Entry = "",
-            Params = new[]
-            {
-                new CloudToolOps.ToolParam { Name = "dist", Label = "距离阈值", Type = "number", Default = Math.Max(0.01, diag * 0.002).ToString("F4", CultureInfo.InvariantCulture), Min = 1e-6 },
-                new CloudToolOps.ToolParam { Name = "iterations", Label = "迭代次数", Type = "int", Default = "200", Min = 1, Max = 5000 },
-                new CloudToolOps.ToolParam { Name = "rounds", Label = "分割轮数", Type = "int", Default = "1", Min = 1, Max = 20, Description = "逐轮在残差上继续提取最大平面（多基面场景）——每轮平面各成一个实体" },
-            },
-        };
-        var win = TopLevel.GetTopLevel(this) as Window;
-        ToolParamResult? res;
-        try { res = await ToolParamDialog.ShowAsync(win, op); }
-        catch (Exception ex) { _ctx?.SetStatus($"工具对话框打开失败：{ex.Message}"); return; }
-        if (res is null) return;   // 豁免：取消=用户意图，无需反馈（W4 审计）
-        double dist = Convert.ToDouble(res.Values[0], CultureInfo.InvariantCulture);
-        int iters = Convert.ToInt32(res.Values[1], CultureInfo.InvariantCulture);
-        int rounds = Convert.ToInt32(res.Values[2], CultureInfo.InvariantCulture);
-        try
-        {
-            var payload = new CloudPayload { Id = src.Id, Count = src.Loaded, Points = src.Pts, ColorsRgb = src.Col, Source = src.Source };
-            _ctx?.SetStatus($"平面分割执行中…（{src.Loaded:N0} 点 × {iters} 迭代 × {rounds} 轮）");
-            var created = new List<string>();
-            int inlierTotal = 0;
-            var restOut = payload;
-            await Task.Run(() =>
-            {
-                var cur = payload;
-                for (int r = 0; r < rounds; r++)
-                {
-                    if (cur.Count < 50) break;   // 剩余太少不再分割
-                    var (pl, rs, il) = CloudPointIO.RansacPlaneSplit(cur, dist, iters);
-                    inlierTotal += il;
-                    var idP = $"平面{r + 1}#{_toolSeq++}";
-                    var plLocal = pl;
-                    created.Add($"{idP}({plLocal.Count:N0})");
-                    Avalonia.Threading.Dispatcher.UIThread.Post(() => AddToolEntity(idP, plLocal, src));
-                    cur = rs;
-                }
-                restOut = cur;
-            });
-            restOut = restOut!;
-            var idR = $"残差#{_toolSeq++}";
-            AddToolEntity(idR, restOut, src);
-            _ctx?.SetStatus($"平面分割完成：{created.Count} 个平面 {string.Join("、", created)}｜残差 {restOut.Count:N0} 点（{idR}）｜内点合计占比 {100.0 * inlierTotal / src.Loaded:F1}%");
-            Draw();
-        }
-        catch (Exception ex) { _ctx?.SetStatus($"平面分割失败：{ex.Message}"); }
-    }
-
     /// <summary>量测清单复制到剪贴板：折线点数/总长/逐段/首末差，报表可直接粘贴。</summary>
     private async void CopyMeasurements()
     {
@@ -2537,54 +1599,28 @@ public sealed class Cloud3DView : UserControl, IDisposable, IPanelParamsProvider
         catch (Exception ex) { _ctx?.SetStatus($"复制失败：{ex.Message}"); }
     }
 
-    /// <summary>视图设置持久化（变更即存）：抽稀/截断/切片/色带域/投影/锁定轴。</summary>
+    /// <summary>视图设置持久化（变更即存）：抽稀/截断/切片/色带域/投影/锁定轴（面板域经控制器捕获）。</summary>
     private void SaveViewSettings()
     {
         if (_settingsPath is null) return;   // 豁免：路径未解析=非宿主环境，运行时构造必赋值（W4 审计）
-        CloudViewSettings.Save(_settingsPath, new CloudViewSettings
-        {
-            Stride = _stride,
-            FarClip = _farClip,
-            ClipAxis = ClipAxis,
-            ClipLo = _clipLoBox.Text is { Length: > 0 } lo && double.TryParse(lo, NumberStyles.Float, CultureInfo.InvariantCulture, out var clo) ? clo : null,
-            ClipHi = _clipHiBox.Text is { Length: > 0 } hi && double.TryParse(hi, NumberStyles.Float, CultureInfo.InvariantCulture, out var chi) ? chi : null,
-            ColorMin = _rangeLoBox.Text is { Length: > 0 } rlo && double.TryParse(rlo, NumberStyles.Float, CultureInfo.InvariantCulture, out var cmi) ? cmi : null,
-            ColorMax = _rangeHiBox.Text is { Length: > 0 } rhi && double.TryParse(rhi, NumberStyles.Float, CultureInfo.InvariantCulture, out var cma) ? cma : null,
-            Projection = _projCombo.SelectedIndex,
-            LockPitch = _lockPitch,
-        });
+        var vs = new CloudViewSettings { Stride = _stride, FarClip = _farClip, LockPitch = _lockPitch };
+        _params.CaptureViewSettings(vs);   // 切片/色带/投影自面板控件读取（控制器单点，B3）
+        CloudViewSettings.Save(_settingsPath, vs);
     }
 
-    /// <summary>量测清单 CSV 导出（CloudMeasurements.ToCsv 纯函数）。</summary>
-    private async void ExportMeasurementsCsv()
+    /// <summary>量测折线世界坐标序列（每条折线 3 项/点 x,y,z）：面板导出 CSV 数据源（WorldOf 已过实体变换）。
+    /// 与 _measurements 一一对应（面板控制器 ExportMeasurementsCsv 前置守卫用条数判断）。</summary>
+    private double[][] MeasurePolylines()
     {
-        if (_measurements.Count == 0) { _ctx?.SetStatus("无量测可导出"); return; }
-        var top = TopLevel.GetTopLevel(this);
-        if (top is null) return;
-        var file = await top.StorageProvider.SaveFilePickerAsync(new Avalonia.Platform.Storage.FilePickerSaveOptions
+        var polylines = new List<double[]>();
+        foreach (var m in _measurements)
         {
-            Title = "导出量测清单 CSV",
-            SuggestedFileName = $"量测清单_{DateTime.Now:yyyyMMdd_HHmmss}",
-            DefaultExtension = "csv",
-            FileTypeChoices = new[] { new Avalonia.Platform.Storage.FilePickerFileType("CSV 文本") { Patterns = new[] { "*.csv" } } },
-        });
-        if (file is null) return;
-        var path = file.Path.LocalPath;
-        try
-        {
-            var polylines = new List<double[]>();
-            foreach (var m in _measurements)
-            {
-                var pl = new List<double>();
-                foreach (var pt in m.Points)
-                    if (WorldOf(pt.Cloud, pt.Index) is { } w) { pl.Add(w.X); pl.Add(w.Y); pl.Add(w.Z); }
-                polylines.Add(pl.ToArray());
-            }
-            var csv = await Task.Run(() => CloudMeasurements.ToCsv(polylines.ToArray()));
-            await File.WriteAllTextAsync(path, csv);
-            _ctx?.SetStatus($"量测清单 CSV 已导出：{System.IO.Path.GetFileName(path)}");
+            var pl = new List<double>();
+            foreach (var pt in m.Points)
+                if (WorldOf(pt.Cloud, pt.Index) is { } w) { pl.Add(w.X); pl.Add(w.Y); pl.Add(w.Z); }
+            polylines.Add(pl.ToArray());
         }
-        catch (Exception ex) { _ctx?.SetStatus($"导出失败：{ex.Message}"); }
+        return polylines.ToArray();
     }
 
     /// <summary>拾取历史追加（纯函数截断+去重）。</summary>
@@ -2613,241 +1649,6 @@ public sealed class Cloud3DView : UserControl, IDisposable, IPanelParamsProvider
         _pickHistoryInfo.Text = $"共 {_pickHistory.Count} 点：" + string.Join("  ", parts) + (_pickHistory.Count > 3 ? " …" : "");
     }
 
-    /// <summary>拾取历史 CSV 导出（CloudMeasurements.HistoryToCsv 纯函数）。</summary>
-    private async void ExportPickHistoryCsv()
-    {
-        if (_pickHistory.Count == 0) { _ctx?.SetStatus("拾取历史为空"); return; }
-        var top = TopLevel.GetTopLevel(this);
-        if (top is null) return;
-        var file = await top.StorageProvider.SaveFilePickerAsync(new Avalonia.Platform.Storage.FilePickerSaveOptions
-        {
-            Title = "导出拾取历史 CSV",
-            SuggestedFileName = $"拾取历史_{DateTime.Now:yyyyMMdd_HHmmss}",
-            DefaultExtension = "csv",
-            FileTypeChoices = new[] { new Avalonia.Platform.Storage.FilePickerFileType("CSV 文本") { Patterns = new[] { "*.csv" } } },
-        });
-        if (file is null) return;
-        var path = file.Path.LocalPath;
-        try
-        {
-            var csv = await Task.Run(() => CloudMeasurements.HistoryToCsv(_pickHistory));
-            await File.WriteAllTextAsync(path, csv);
-            _ctx?.SetStatus($"拾取历史 CSV 已导出：{System.IO.Path.GetFileName(path)}（{_pickHistory.Count} 点）");
-        }
-        catch (Exception ex) { _ctx?.SetStatus($"导出失败：{ex.Message}"); }
-    }
-
-    /// <summary>伪彩色带域提交：作用于工作实体（选区优先）；任一端留空=回退包围盒域。</summary>
-    private void ApplyColorRange()
-    {
-        var src = PickWorkingEntity();
-        if (src is null) { _ctx?.SetStatus("色带域需要先有加载完成的点云实体"); return; }
-        bool loOk = double.TryParse(_rangeLoBox.Text, NumberStyles.Float, CultureInfo.InvariantCulture, out var lo);
-        bool hiOk = double.TryParse(_rangeHiBox.Text, NumberStyles.Float, CultureInfo.InvariantCulture, out var hi);
-        if (loOk && hiOk)
-        {
-            src.ColorMin = (float)Math.Min(lo, hi);
-            src.ColorMax = (float)Math.Max(lo, hi);
-            _renderer.SetEntityColorRange(src.Id, src.ColorMin, src.ColorMax);
-            _ctx?.SetStatus($"色带域已设：{src.Id} [{src.ColorMin:F3}, {src.ColorMax:F3}]（高度伪彩对比度拉满）");
-        }
-        else
-        {
-            src.ColorMin = null; src.ColorMax = null;
-            _renderer.SetEntityColorRange(src.Id, null, null);
-            if (loOk || hiOk) _ctx?.SetStatus("色带域需要上下限都填（或清除）——已回退包围盒域");
-        }
-        SaveViewSettings();
-        Draw();
-    }
-
-    /// <summary>切片上/下限提交：两端都有有效数值才启用（单端不启用），否则关闭切片。</summary>
-    private void ApplyZClip()
-    {
-        bool loOk = double.TryParse(_clipLoBox.Text, NumberStyles.Float, CultureInfo.InvariantCulture, out var lo);
-        bool hiOk = double.TryParse(_clipHiBox.Text, NumberStyles.Float, CultureInfo.InvariantCulture, out var hi);
-        if (loOk && hiOk)
-        {
-            _renderer.SetZClip(ClipAxis, (float)Math.Min(lo, hi), (float)Math.Max(lo, hi));   // 用户填反自动纠正
-            _ctx?.SetStatus($"切片启用：[{Math.Min(lo, hi):F3}, {Math.Max(lo, hi):F3}]（{ClipAxisName} 坐标）");
-        }
-        else
-        {
-            _renderer.SetZClip(ClipAxis, null, null);
-            if (loOk || hiOk) _ctx?.SetStatus("切片需要上下限都填（或清除）");
-        }
-        SaveViewSettings();
-        Draw();
-    }
-
-    private int ClipAxis => Math.Max(0, _clipAxisCombo.SelectedIndex);
-    private string ClipAxisName => ClipAxis switch { 0 => "X", 1 => "Y", _ => "Z" };
-
-    /// <summary>高度图工具：点云按 XY 网格聚合高度统计 → jet 着色 ImagePayload → 总线 image/stitched → 2D 工作台联动显示。</summary>
-    /// <summary>法线估计+光照：半径邻域 PCA → 逐点法线上传显存 → 实体光照开关（toggle：已有法线时仅切光照）。</summary>
-    private async void NormalsTool()
-    {
-        var src = PickWorkingEntity();
-        if (src is null) { _ctx?.SetStatus("法线估计需要先有加载完成的点云实体"); return; }
-        if (src.Loaded > 10_000_000)
-        {
-            _ctx?.SetStatus($"法线估计邻域查询成本高——当前 {src.Loaded:N0} 点太大，请先 🎲 抽稀（建议 ≤1000 万）");
-            return;
-        }
-        // 已有法线：先给关闭光照的出口（toggle）
-        if (src.Normals is not null)
-        {
-            bool lit = _renderer.TryGetNormals(src.Id, out _) && true;
-            // toggle：无法读回实体 Lit——用计数翻转：直接切关闭
-            _renderer.SetEntityLit(src.Id, false);
-            Draw();
-            _ctx?.SetStatus($"光照已关闭（法线保留，{src.Loaded:N0} 点）——再点 🧮 重新计算或改半径");
-            // 注意：连续点击会再次重算——第二次点击起视为重算入口
-        }
-        var diag = (src.BoundsMax - src.BoundsMin).Length;
-        var op = new CloudToolOps.ToolOp
-        {
-            Id = "tool.normals", Name = $"法线估计 · {src.Id}",
-            Description = "半径邻域 PCA 逐点法线（朝向统一朝 +Y）→ Lambert 光照显示（立体感）。半径默认=包围盒对角 0.5% 自适应；大数据先抽稀",
-            DllPath = "", Entry = "",
-            Params = new[]
-            {
-                new CloudToolOps.ToolParam { Name = "radius", Label = "邻域半径", Type = "number", Default = Math.Max(0.01, diag * 0.005).ToString("F4", CultureInfo.InvariantCulture), Min = 1e-6 },
-            },
-        };
-        var win = TopLevel.GetTopLevel(this) as Window;
-        ToolParamResult? res;
-        try { res = await ToolParamDialog.ShowAsync(win, op); }
-        catch (Exception ex) { _ctx?.SetStatus($"工具对话框打开失败：{ex.Message}"); return; }
-        if (res is null) return;   // 豁免：取消=用户意图，无需反馈（W4 审计）
-        double radius = Convert.ToDouble(res.Values[0], CultureInfo.InvariantCulture);
-        try
-        {
-            var payload = new CloudPayload { Id = src.Id, Count = src.Loaded, Points = src.Pts, ColorsRgb = src.Col, Source = src.Source };
-            _ctx?.SetStatus($"法线估计执行中…（{src.Loaded:N0} 点）");
-            var normals = await Task.Run(() => CloudNormals.Compute(payload.Points, payload.Count, radius));
-            src.Normals = normals;
-            _renderer.SetNormals(src.Id, normals);
-            _renderer.SetEntityLit(src.Id, true);
-            Draw();
-            _ctx?.SetStatus($"法线估计完成：{src.Loaded:N0} 点法线已上传，光照模式开启（🧮 再点可关闭/重算）");
-        }
-        catch (Exception ex) { _ctx?.SetStatus($"法线估计失败：{ex.Message}"); }
-    }
-
-    private async void HeightMapTool()
-    {
-        var src = PickWorkingEntity();
-        if (src is null) { _ctx?.SetStatus("高度图需要先有加载完成的点云实体"); return; }
-        var op = new CloudToolOps.ToolOp
-        {
-            Id = "tool.heightmap", Name = $"高度图 · {src.Id}",
-            Description = "点云按 XY 网格聚合高度（顶面 max）→ jet 色带高度图 → 发布到 2D 工作台联动显示。分辨率越大越精细",
-            DllPath = "", Entry = "",
-            Params = new[]
-            {
-                new CloudToolOps.ToolParam { Name = "grid_w", Label = "横向网格数", Type = "int", Default = "512", Min = 16, Max = 4096 },
-                new CloudToolOps.ToolParam { Name = "export_csv", Label = "导出高度CSV", Type = "bool", Default = "false", Description = "同时把网格高度导出为 CSV（每行 row,col,x,y,z，供第三方算法）" },
-                new CloudToolOps.ToolParam { Name = "export_png", Label = "导出高度PNG", Type = "bool", Default = "false", Description = "同时把高度图保存为 PNG 文件" },
-            },
-        };
-        var win = TopLevel.GetTopLevel(this) as Window;
-        ToolParamResult? res;
-        try { res = await ToolParamDialog.ShowAsync(win, op); }
-        catch (Exception ex) { _ctx?.SetStatus($"工具对话框打开失败：{ex.Message}"); return; }
-        if (res is null) return;   // 豁免：取消=用户意图，无需反馈（W4 审计）
-        int gridW = Convert.ToInt32(res.Values[0], CultureInfo.InvariantCulture);
-        bool exportCsv = Convert.ToBoolean(res.Values[1]);
-        bool exportPng = Convert.ToBoolean(res.Values[2]);
-        try
-        {
-            var payload = new CloudPayload { Id = src.Id, Count = src.Loaded, Points = src.Pts, ColorsRgb = src.Col, Source = src.Source };
-            _ctx?.SetStatus($"高度图生成中…（{src.Loaded:N0} 点）");
-            var meta = await Task.Run(() =>
-            {
-                // 网格高度按实体 XY 纵横比自动配 H（保证格子近正方）
-                double spanx = Math.Max(src.BoundsMax.X - src.BoundsMin.X, 1e-9);
-                double spany = Math.Max(src.BoundsMax.Y - src.BoundsMin.Y, 1e-9);
-                int gridH = Math.Max(16, Math.Min(4096, (int)Math.Round(gridW * spany / spanx)));
-                var (heights, mask, w, h, minx, miny, spanx2, spany2, zmin, zmax) = CloudRaster.RasterizeHeight(payload, gridW, gridH, "max");
-                _rasterMeta = (heights, mask, w, h, minx, miny, spanx2, spany2);
-                return CloudRaster.ToImage(heights, mask, w, h, zmin, zmax, $"{src.Id}·高度图");
-            });
-            _bus.Publish(BusTopics.ImageStitched, meta);   // 2D 工作台订阅 image/stitched → 自动显示
-            _ctx?.SetStatus($"高度图已生成并发布：{meta.Width}×{meta.Height}（切换到 2D 工作台查看）");
-
-            if (exportPng)
-            {
-                var topPng = TopLevel.GetTopLevel(this);
-                if (topPng is not null)
-                {
-                    var pngFile = await topPng.StorageProvider.SaveFilePickerAsync(new Avalonia.Platform.Storage.FilePickerSaveOptions
-                    {
-                        Title = "导出高度图 PNG",
-                        SuggestedFileName = $"{src.Id}·高度图",
-                        DefaultExtension = "png",
-                        FileTypeChoices = new[] { new Avalonia.Platform.Storage.FilePickerFileType("PNG 图像") { Patterns = new[] { "*.png" } } },
-                    });
-                    if (pngFile is not null)
-                    {
-                        var pngPath = pngFile.Path.LocalPath;
-                        await Task.Run(() =>
-                        {
-                            using var bmp = new Avalonia.Media.Imaging.WriteableBitmap(
-                                new Avalonia.PixelSize(meta.Width, meta.Height), new Avalonia.Vector(96, 96),
-                                Avalonia.Platform.PixelFormats.Bgra8888, Avalonia.Platform.AlphaFormat.Opaque);
-                            using var fb = bmp.Lock();
-                            System.Runtime.InteropServices.Marshal.Copy(meta.PixelsBgra, 0, fb.Address, meta.PixelsBgra.Length);
-                            using var fs2 = System.IO.File.Create(pngPath);
-                            bmp.Save(fs2);
-                        });
-                        _ctx?.SetStatus($"高度图 PNG 已导出：{System.IO.Path.GetFileName(pngPath)}");
-                    }
-                }
-            }
-
-            if (exportCsv)
-            {
-                var top = TopLevel.GetTopLevel(this);
-                if (top is not null)
-                {
-                    var file = await top.StorageProvider.SaveFilePickerAsync(new Avalonia.Platform.Storage.FilePickerSaveOptions
-                    {
-                        Title = "导出高度网格 CSV（row,col,x,y,z）",
-                        SuggestedFileName = $"{src.Id}·高度网格",
-                        DefaultExtension = "csv",
-                    });
-                    if (file is not null)
-                    {
-                        var (heights, mask, w, h, minx, miny, spanx, spany) = _rasterMeta!.Value;
-                        var csvPath = file.Path.LocalPath;
-                        await Task.Run(() =>
-                        {
-                            using var wtr = new System.IO.StreamWriter(csvPath);
-                            wtr.WriteLine("row,col,x,y,z");
-                            for (int gy = 0; gy < h; gy++)
-                                for (int gx = 0; gx < w; gx++)
-                                {
-                                    int idx = gy * w + gx;
-                                    if (!mask[idx]) continue;
-                                    double cx = minx + (gx + 0.5) * spanx / w;
-                                    double cy = miny + (gy + 0.5) * spany / h;
-                                    wtr.WriteLine(FormattableString.Invariant($"{gy},{gx},{cx:F4},{cy:F4},{heights[idx]:F4}"));
-                                }
-                        });
-                        _ctx?.SetStatus($"高度网格 CSV 已导出：{System.IO.Path.GetFileName(csvPath)}");
-                    }
-                }
-            }
-        }
-        catch (Exception ex)
-        {
-            _ctx?.SetStatus($"高度图生成失败：{ex.Message}");
-        }
-    }
-
-    private (float[] Heights, bool[] Mask, int W, int H, double MinX, double MinY, double SpanX, double SpanY)? _rasterMeta;   // 最近一次栅格化元数据（CSV 导出用）
-
     private void ToggleLockPitch()
     {
         _lockPitch = !_lockPitch;
@@ -2862,95 +1663,37 @@ public sealed class Cloud3DView : UserControl, IDisposable, IPanelParamsProvider
     SaveViewSettings();
     }
 
-    /// <summary>质心对齐（CloudCompare Match centers）：移动实体平移到基准实体质心重合（世界坐标差直接加到平移分量）。</summary>
-    private async void MatchCentersTool()
-    {
-        var visible = _clouds.Values.Where(c => _renderer.IsVisible(c.Id) && c.Loaded > 0).ToList();
-        if (visible.Count < 2)
-        {
-            _ctx?.SetStatus("质心对齐需要两个可见的已加载实体（基准/被移动）");
-            return;
-        }
-        var sel = _clouds.Values.FirstOrDefault(c => c.SelCount > 0 && c.Loaded > 0);
-        var choices = visible.Select(c => c.Id).ToList();
-        var movDefault = sel?.Id ?? choices[1];
-        var op = new CloudToolOps.ToolOp
-        {
-            Id = "tool.matchcenters", Name = "质心对齐",
-            Description = "把移动实体的质心平移到基准实体质心重合（只平移不旋转——粗配准第一步；之后可用 🔗 点对配准/⚙ ICP 精化）",
-            DllPath = "", Entry = "",
-            Params = Array.Empty<CloudToolOps.ToolParam>(),
-            CloudInputs = 2,
-        };
-        var win = TopLevel.GetTopLevel(this) as Window;
-        ToolParamResult? res;
-        try { res = await ToolParamDialog.ShowAsync(win, op, cloudChoices: choices, preselect: (movDefault, choices.FirstOrDefault(c => c != movDefault))); }
-        catch (Exception ex) { _ctx?.SetStatus($"工具对话框打开失败：{ex.Message}"); return; }
-        if (res is null) return;   // 豁免：取消=用户意图，无需反馈（W4 审计）
-        if (!_clouds.TryGetValue(res.CloudA!, out var mov) || !_clouds.TryGetValue(res.CloudB!, out var rf))
-        {
-            _ctx?.SetStatus("质心对齐：基准/被移动实体无效");
-            return;
-        }
-
-        Vector3 LocalCenter(CloudData c)
-        {
-            double sx = 0, sy = 0, sz = 0;
-            for (int i = 0; i < c.Loaded; i++)
-            {
-                sx += c.Pts[i * 3]; sy += c.Pts[i * 3 + 1]; sz += c.Pts[i * 3 + 2];
-            }
-            return new Vector3((float)(sx / c.Loaded), (float)(sy / c.Loaded), (float)(sz / c.Loaded));
-        }
-        Vector3 ToWorld(CloudData c, Vector3 lp) => new(
-            (float)(c.Xform[0] * lp.X + c.Xform[1] * lp.Y + c.Xform[2] * lp.Z + c.Xform[3]),
-            (float)(c.Xform[4] * lp.X + c.Xform[5] * lp.Y + c.Xform[6] * lp.Z + c.Xform[7]),
-            (float)(c.Xform[8] * lp.X + c.Xform[9] * lp.Y + c.Xform[10] * lp.Z + c.Xform[11]));
-
-        var movCenter = ToWorld(mov, LocalCenter(mov));
-        var refCenter = ToWorld(rf, LocalCenter(rf));
-        var d = refCenter - movCenter;
-        mov.Xform[3] += d.X;
-        mov.Xform[7] += d.Y;
-        mov.Xform[11] += d.Z;
-        _renderer.SetEntityTransform(mov.Id, mov.Xform);
-        Draw();
-        CloudsChanged?.Invoke();
-        _ctx?.SetStatus($"质心对齐完成：「{mov.Id}」平移 ({d.X:F3}, {d.Y:F3}, {d.Z:F3}) 与「{rf.Id}」质心重合");
-    }
-
     // ==================== 快捷键动作：选区/投影/步进/点大小/算子菜单/帮助 ====================
 
-    /// <summary>全选工作实体（按抽稀间隔采样语义，与框选一致）。</summary>
+    /// <summary>全选工作实体（按抽稀间隔采样语义，与框选一致；揭示前缀内全选中——渐进上传期间语义与
+    /// 原 Sel[Loaded 前缀] 等价）。</summary>
     private void SelectAllPoints()
     {
         var src = PickWorkingEntity();
-        if (src is null || src.Loaded <= 0) { _ctx?.SetStatus("全选需要先有加载完成的点云实体"); return; }
-        var sel = CloudSelection.SelectAll(src.Count);   // 长度与 SetCloud 分配语义一致（Count），渐进上传期间也稳定
-        int n = 0;
-        for (int i = 0; i < src.Loaded; i++) if (sel[i] == 255) n++;
-        src.Sel = sel;
-        src.SelCount = n;
-        _renderer.SetSelection(src.Id, sel);
-        _selInfo.Text = $"全选 {n:N0} 点（{src.Id}）——提取 / 剔除 / 反选可用";
-        UpdateStatsText();   // 选区变化 → 实体统计（选中率）事件驱动刷新
+        if (src is null || LoadedOf(src) <= 0) { _ctx?.SetStatus("全选需要先有加载完成的点云实体"); return; }
+        var hits = new List<int>();
+        for (int i = 0; i < LoadedOf(src); i++) hits.Add(i);
+        ApplySelMask(src, hits);
+        _selInfo.Text = $"全选 {hits.Count:N0} 点（{src.Id}）——提取 / 剔除 / 反选可用";
+        _params.UpdateStatsText();   // 选区变化 → 实体统计（选中率）事件驱动刷新（B3 迁 CloudParamsPanelController）
         Draw();
-        _ctx?.SetStatus($"已全选「{src.Id}」{n:N0} 点");
+        _ctx?.SetStatus($"已全选「{src.Id}」{hits.Count:N0} 点");
     }
 
-    /// <summary>反选工作实体选区。</summary>
+    /// <summary>反选工作实体选区（揭示前缀内 255↔0，原 CloudSelection.Invert 语义）。</summary>
     private void InvertSelection()
     {
         var src = PickWorkingEntity();
-        if (src is null || src.SelCount <= 0 || src.Loaded <= 0) { _ctx?.SetStatus("反选需要先有选区（框选/全选后）"); return; }
-        var sel = CloudSelection.Invert(src.Sel, src.Loaded, out var n);
-        src.Sel = sel;
-        src.SelCount = n;
-        _renderer.SetSelection(src.Id, sel);
-        _selInfo.Text = $"反选后 {n:N0} 点（{src.Id}）——提取 / 剔除可用";
-        UpdateStatsText();   // 选区变化 → 实体统计（选中率）事件驱动刷新
+        if (src is null || (src.Selection?.Count ?? 0) <= 0 || LoadedOf(src) <= 0) { _ctx?.SetStatus("反选需要先有选区（框选/全选后）"); return; }
+        int loaded = LoadedOf(src);
+        var hits = new List<int>();
+        for (int i = 0; i < loaded; i++)
+            if (!src.Selection!.Contains(i)) hits.Add(i);
+        ApplySelMask(src, hits);
+        _selInfo.Text = $"反选后 {hits.Count:N0} 点（{src.Id}）——提取 / 剔除可用";
+        _params.UpdateStatsText();   // 选区变化 → 实体统计（选中率）事件驱动刷新（B3 迁 CloudParamsPanelController）
         Draw();
-        _ctx?.SetStatus($"已反选：{n:N0} 点");
+        _ctx?.SetStatus($"已反选：{hits.Count:N0} 点");
     }
 
     /// <summary>配准模式 Backspace：撤挂起点 → 撤最后一对。</summary>
@@ -2964,14 +1707,6 @@ public sealed class Cloud3DView : UserControl, IDisposable, IPanelParamsProvider
             _ctx?.SetStatus($"已撤销最后一对（剩余 {_registPairs.Count} 对）");
             Draw();
         }
-    }
-
-    /// <summary>投影切换（透视 ↔ 正交）。</summary>
-    private void ToggleProj()
-    {
-        _projCombo.SelectedIndex = _projCombo.SelectedIndex == 1 ? 0 : 1;
-        SaveViewSettings();
-        _ctx?.SetStatus(_projCombo.SelectedIndex == 1 ? "正交投影" : "透视投影");
     }
 
     /// <summary>方向键相机步进（旋转 ±5°，与拖拽同公式；锁定竖直轴时 pitch 忽略）。</summary>
@@ -2993,15 +1728,16 @@ public sealed class Cloud3DView : UserControl, IDisposable, IPanelParamsProvider
         Draw();
     }
 
-    /// <summary>点大小步进（全部可见实体 ±step，clamp 1..10；渲染器与账本同步）。</summary>
+    /// <summary>点大小步进（全部可见实体 ±step，clamp 1..10）。
+    /// D3c：Style.PointSize 直改 + Notify(StyleChanged) → 映射表 ApplyStyle 渲染跟随（O(1) 热路径安全）。</summary>
     private void AdjustPointSize(double step)
     {
         int touched = 0;
-        foreach (var c in _clouds.Values)
+        foreach (var c in Document.Entities)
         {
-            if (!_renderer.IsVisible(c.Id) || c.Loaded <= 0) continue;
-            c.PointSize = Math.Clamp(c.PointSize + (float)step, 1f, 10f);
-            _renderer.SetEntityPointSize(c.Id, c.PointSize);
+            if (!_renderer.IsVisible(c.Id) || LoadedOf(c) <= 0) continue;
+            c.Style.PointSize = Math.Clamp(c.Style.PointSize + (float)step, 1f, 10f);
+            Document.Notify(new DocumentChange(ChangeKind.StyleChanged, c.Id));
             touched++;
         }
         if (touched == 0) { _ctx?.SetStatus("无可见实体可调点大小"); return; }
@@ -3010,12 +1746,38 @@ public sealed class Cloud3DView : UserControl, IDisposable, IPanelParamsProvider
         _ctx?.SetStatus($"点大小 {(step > 0 ? "+" : "")}{step:F1}（{touched} 个可见实体）");
     }
 
-    /// <summary>算子工具菜单（Q 键 / ⚙ 按钮共用）。</summary>
+    /// <summary>算子工具菜单（Q 键 / ⚙ 按钮共用）。菜单构建在 CloudToolRunner（B4 第三刀，随算子直调迁出）。</summary>
     private void OpenOperatorMenu()
     {
-        if (_toolOpsBtn is null) return;
-        var menu = BuildToolMenu();
-        menu.Open(_toolOpsBtn);
+        var opsBtn = _toolbarController?.ToolOpsButton;
+        if (opsBtn is null) return;
+        var menu = _toolRunner.BuildToolMenu();
+        menu.Open(opsBtn);
+    }
+
+    /// <summary>工具按钮创建回调（V3 拆刀）：toggle 四键刷新字段引用并按当前模式恢复激活态底色
+    /// （N3 tint 按图标恢复——重建后引用必须指向新控件）。非 toggle 图标不处理。</summary>
+    private void ApplyToolButtonState(string icon, Button btn)
+    {
+        switch (icon)
+        {
+            case "measure":
+                _measureBtn = btn;
+                if (_measureMode) btn.Background = ActiveTintYellow;
+                break;
+            case "polygon":
+                _polyBtn = btn;
+                if (_polyMode) btn.Background = ActiveTintPurple;
+                break;
+            case "regist":
+                _registBtn = btn;
+                if (_registMode) btn.Background = ActiveTintMagenta;
+                break;
+            case "lockpitch":
+                _lockPitchBtn = btn;
+                if (_lockPitch) btn.Background = ActiveTintBlue;
+                break;
+        }
     }
 
     /// <summary>快捷键帮助浮层开关（? 键）。</summary>
@@ -3053,145 +1815,53 @@ public sealed class Cloud3DView : UserControl, IDisposable, IPanelParamsProvider
         Draw();
     }
 
-    /// <summary>体素抽稀工具：确定性每体素取首点（本地处理，与算子库质心版语义互补）。</summary>
-    private async void VoxelSampleTool()
+    // ==================== Undo/Redo（CloudCompare 惯例：Ctrl+Z / Ctrl+Y；D3a=文档命令历史，CloudUndo 快照栈退役） ====================
+
+    /// <summary>Document.Changed 统一刷新（D3a 命令接线 → D3c 单账本化核心，蓝图 §3.4"由 Document.Changed
+    /// 事件统一刷新"）：文档即账本——本处理器只做 View 侧跟随（上传计时器/引用清理），渲染跟随经映射表
+    /// 分派桥操作（唯一渲染链：Do/Notify→Changed→RenderMapper.Dispatch→IRenderBridge，全 Kind 覆盖）；
+    /// 树/统计刷新广播（CloudsChanged）对拓扑/几何/变换类变更在此统一触发——Undo(Removed/Added) 缺口
+    /// （§五收编①）随单账本化自然消除；样式/选区沿用原位点显式触发（树面板行编辑中不被重建）。</summary>
+    private void OnDocumentChanged(DocumentChange ch)
     {
-        var src = PickWorkingEntity();
-        if (src is null) { _ctx?.SetStatus("此工具需要先有加载完成的点云实体"); return; }
-        var diag = (src.BoundsMax - src.BoundsMin).Length;
-        var op = new CloudToolOps.ToolOp
+        switch (ch.Kind)
         {
-            Id = "tool.voxel", Name = $"体素抽稀 · {src.Id}",
-            Description = "确定性体素下采样：每体素取首点（同输入同输出）。体素尺寸默认=包围盒对角/256；与 ⚙「体素下采样」算子（取质心）语义不同",
-            DllPath = "", Entry = "",
-            Params = new[]
-            {
-                new CloudToolOps.ToolParam { Name = "voxel", Label = "体素尺寸", Type = "number", Default = Math.Max(0.001, diag / 256).ToString("F4", CultureInfo.InvariantCulture), Min = 1e-6 },
-            },
-        };
-        var win = TopLevel.GetTopLevel(this) as Window;
-        ToolParamResult? res;
-        try { res = await ToolParamDialog.ShowAsync(win, op); }
-        catch (Exception ex) { _ctx?.SetStatus($"工具对话框打开失败：{ex.Message}"); return; }
-        if (res is null) return;   // 豁免：取消=用户意图，无需反馈（W4 审计）
-        double voxel = Convert.ToDouble(res.Values[0], CultureInfo.InvariantCulture);
-        try
-        {
-            var payload = new CloudPayload { Id = src.Id, Count = src.Loaded, Points = src.Pts, ColorsRgb = src.Col, Source = src.Source };
-            _ctx?.SetStatus($"体素抽稀执行中…（{src.Loaded:N0} 点）");
-            var (kept, count) = await Task.Run(() => CloudPointIO.VoxelDownsample(payload, voxel));
-            var id = $"体素#{_toolSeq++}";
-            AddToolEntity(id, kept, src);
-            _ctx?.SetStatus($"体素抽稀完成：{src.Loaded:N0} → {count:N0} 点（{id}）");
-            Draw();
+            case ChangeKind.Added:
+                // 文档即账本：无账本重建步骤——上传计时器渐进揭示（渲染壳由下方映射表 UploadFrame 创建）
+                _uploadCursor.TryAdd(ch.EntityId, 0);
+                EnsureUploadTimers();
+                _uploadTimer!.Stop();
+                _uploadTimer!.Start();
+                UpdateCloudInfoText();
+                break;
+            case ChangeKind.Removed:
+                RemoveCloudCore(ch.EntityId);   // 命令删除/撤销新建：视图引用/游标清理（幂等；渲染跟随=下方映射表分派）
+                break;
         }
-        catch (Exception ex) { _ctx?.SetStatus($"体素抽稀失败：{ex.Message}"); }
-    }
-
-    // ==================== Undo/Redo（CloudCompare 惯例：Ctrl+Z / Ctrl+Y） ====================
-
-    /// <summary>CloudData → 纯数据快照（浅拷贝：数组引用共享，Xform 克隆）。</summary>
-    private static CloudUndo.EntSnapshot CaptureSnapshot(CloudData c) => new()
-    {
-        Id = c.Id,
-        Pts = c.Pts,
-        Col = c.Col,
-        Normals = c.Normals,
-        Xform = (double[])c.Xform.Clone(),
-        BoundsMin = c.BoundsMin,
-        BoundsMax = c.BoundsMax,
-        Count = c.Count,
-        Loaded = c.Loaded,
-        SelCount = c.SelCount,
-        Sel = c.Sel,
-        ColorMode = c.ColorMode,
-        PointSize = c.PointSize,
-        SingleColor = c.SingleColor,
-        Locked = c.Locked,
-        Source = c.Source,
-    };
-
-    /// <summary>删除类操作压栈（删除前快照 → undo 重建）。</summary>
-    private void PushRemoveUndo(CloudData data)
-    {
-        var e = new CloudUndo.UndoEntry { Description = $"删除「{data.Id}」" };
-        e.UndoSnapshots.Add(CaptureSnapshot(data));
-        e.RedoDeletes.Add(data.Id);
-        _undo.Push(e);
-    }
-
-    /// <summary>新建类操作压栈（新实体 → undo 删除该实体）。</summary>
-    private void PushAddUndo(CloudData created)
-    {
-        var e = new CloudUndo.UndoEntry { Description = $"新建「{created.Id}」" };
-        e.RedoSnapshots.Add(CaptureSnapshot(created));
-        e.UndoDeletes.Add(created.Id);
-        _undo.Push(e);
-    }
-
-    /// <summary>按快照恢复/重建实体（样式/变换/法线/锁定全量还原；同 Id 覆盖，缺失重建）。</summary>
-    private void RestoreSnapshot(CloudUndo.EntSnapshot snap)
-    {
-        if (_clouds.TryGetValue(snap.Id, out var cur))
-        {
-            _clouds[snap.Id] = new CloudData
-            {
-                Id = snap.Id, Pts = snap.Pts, Col = snap.Col, Normals = snap.Normals,
-                Xform = (double[])snap.Xform.Clone(), BoundsMin = snap.BoundsMin, BoundsMax = snap.BoundsMax,
-                Count = snap.Count, Loaded = snap.Loaded, SelCount = snap.SelCount, Sel = snap.Sel,
-                ColorMode = snap.ColorMode, PointSize = snap.PointSize, SingleColor = snap.SingleColor,
-                Locked = snap.Locked, Source = snap.Source,
-            };
-            var d = _clouds[snap.Id];
-            _renderer.BeginUpload(d.Id, d.Loaded, d.BoundsMin, d.BoundsMax, d.Pts, d.Col, d.Normals);
-            _renderer.SetEntityStyle(d.Id, d.ColorMode, d.PointSize, d.SingleColor);
-            _renderer.SetEntityTransform(d.Id, d.Xform);
-            _renderer.SetEntityLit(d.Id, d.Normals is not null);
-            if (d.SelCount > 0) _renderer.SetSelection(d.Id, d.Sel);
-        }
-        else
-        {
-            SetCloud(snap.Count, snap.Pts, snap.Col, snap.Source, snap.Id, keepCamera: true);
-            if (_clouds.TryGetValue(snap.Id, out var d2))
-            {
-                d2.Xform = (double[])snap.Xform.Clone();
-                d2.ColorMode = snap.ColorMode;
-                d2.PointSize = snap.PointSize;
-                d2.SingleColor = snap.SingleColor;
-                d2.Locked = snap.Locked;
-                if (snap.Normals is not null) { d2.Normals = snap.Normals; _renderer.SetNormals(snap.Id, snap.Normals); _renderer.SetEntityLit(snap.Id, true); }
-                _renderer.SetEntityTransform(snap.Id, d2.Xform);
-                _renderer.SetEntityStyle(snap.Id, d2.ColorMode, d2.PointSize, d2.SingleColor);
-            }
-        }
-    }
-
-    /// <summary>应用 undo/redo entry：先删 RedoDeletes/UndoDeletes 实体，再恢复快照。</summary>
-    private void ApplyEntry(CloudUndo.UndoEntry e, List<CloudUndo.EntSnapshot> snaps, List<string> deletes)
-    {
-        foreach (var id in deletes)
-            if (_clouds.ContainsKey(id)) RemoveCloudCore(id);
-        foreach (var snap in snaps) RestoreSnapshot(snap);
-        UpdateCloudInfoText();
-        UpdateMeasureInfo();
-        CloudsChanged?.Invoke();
-        Draw();
+        // D3b 渲染映射表：Changed → 桥操作（文档先行更新，分派回查实体现态）
+        RenderMapper.Dispatch(ch);
+        if (ch.Kind is ChangeKind.Added or ChangeKind.Removed or ChangeKind.Transformed or ChangeKind.FrameReplaced)
+            CloudsChanged?.Invoke();   // 树/统计刷新（渲染壳就位后触发——D3a 时序保留）
     }
 
     private void PerformUndo()
     {
-        var e = _undo.PopUndo();
-        if (e is null) { _ctx?.SetStatus("没有可撤销的操作"); return; }
-        ApplyEntry(e, e.UndoSnapshots, e.UndoDeletes);
-        _ctx?.SetStatus($"已撤销：{e.Description}（Ctrl+Y 重做）");
+        if (!Document.CanUndo) { _ctx?.SetStatus("没有可撤销的操作"); return; }
+        Document.Undo();   // Changed → OnDocumentChanged 统一刷新（账本+渲染跟随）
+        UpdateCloudInfoText();
+        UpdateMeasureInfo();
+        Draw();
+        _ctx?.SetStatus($"已撤销：{Document.LastReverted?.Description ?? "操作"}（Ctrl+Y 重做）");
     }
 
     private void PerformRedo()
     {
-        var e = _undo.PopRedo();
-        if (e is null) { _ctx?.SetStatus("没有可重做的操作"); return; }
-        ApplyEntry(e, e.RedoSnapshots, e.RedoDeletes);
-        _ctx?.SetStatus($"已重做：{e.Description}");
+        if (!Document.CanRedo) { _ctx?.SetStatus("没有可重做的操作"); return; }
+        Document.Redo();
+        UpdateCloudInfoText();
+        UpdateMeasureInfo();
+        Draw();
+        _ctx?.SetStatus($"已重做：{Document.LastReverted?.Description ?? "操作"}");
     }
 
     /// <summary>聚焦选中实体：视角对准该实体（target=中心、距离=半径×2.5；保持当前朝向）。</summary>
@@ -3204,13 +1874,13 @@ public sealed class Cloud3DView : UserControl, IDisposable, IPanelParamsProvider
         var max = new Vector3(float.MinValue);
         for (int i = 0; i < 8; i++)
         {
-            var lp = new Vector3((i & 1) == 0 ? src.BoundsMin.X : src.BoundsMax.X,
-                                 (i & 2) == 0 ? src.BoundsMin.Y : src.BoundsMax.Y,
-                                 (i & 4) == 0 ? src.BoundsMin.Z : src.BoundsMax.Z);
+            var lp = new Vector3((i & 1) == 0 ? src.Frame.Bounds.Min.X : src.Frame.Bounds.Max.X,
+                                 (i & 2) == 0 ? src.Frame.Bounds.Min.Y : src.Frame.Bounds.Max.Y,
+                                 (i & 4) == 0 ? src.Frame.Bounds.Min.Z : src.Frame.Bounds.Max.Z);
             var w = new Vector3(
-                (float)(src.Xform[0] * lp.X + src.Xform[1] * lp.Y + src.Xform[2] * lp.Z + src.Xform[3]),
-                (float)(src.Xform[4] * lp.X + src.Xform[5] * lp.Y + src.Xform[6] * lp.Z + src.Xform[7]),
-                (float)(src.Xform[8] * lp.X + src.Xform[9] * lp.Y + src.Xform[10] * lp.Z + src.Xform[11]));
+                (float)(src.Transform[0] * lp.X + src.Transform[1] * lp.Y + src.Transform[2] * lp.Z + src.Transform[3]),
+                (float)(src.Transform[4] * lp.X + src.Transform[5] * lp.Y + src.Transform[6] * lp.Z + src.Transform[7]),
+                (float)(src.Transform[8] * lp.X + src.Transform[9] * lp.Y + src.Transform[10] * lp.Z + src.Transform[11]));
             min = Vector3.ComponentMin(min, w);
             max = Vector3.ComponentMax(max, w);
         }
@@ -3220,190 +1890,7 @@ public sealed class Cloud3DView : UserControl, IDisposable, IPanelParamsProvider
         _travel = 0;
         if (!float.IsFinite(_fitRadius)) _fitRadius = 10f;
         Draw();
-        _ctx?.SetStatus($"已聚焦「{src.Id}」（{src.Loaded:N0} 点）");
-    }
-
-    private async void RandomSampleTool()
-    {
-        var src = PickWorkingEntity();
-        if (src is null) { _ctx?.SetStatus("此工具需要先有加载完成的点云实体"); return; }
-        var op = new CloudToolOps.ToolOp
-        {
-            Id = "tool.random", Name = $"随机下采样 · {src.Id}",
-            Description = "均匀随机保留一部分点为新实体（本地处理，不调 DLL）。建议值：预览 0.1、去噪前 0.3",
-            DllPath = "", Entry = "",
-            Params = new[]
-            {
-                new CloudToolOps.ToolParam { Name = "ratio", Label = "保留比例(0~1)", Type = "number", Default = "0.3", Min = 0.001, Max = 1 },
-            },
-        };
-        var win = TopLevel.GetTopLevel(this) as Window;
-        ToolParamResult? res;
-        try { res = await ToolParamDialog.ShowAsync(win, op); }
-        catch (Exception ex) { _ctx?.SetStatus($"工具对话框打开失败：{ex.Message}"); return; }
-        if (res is null) return;   // 豁免：取消=用户意图，无需反馈（W4 审计）
-        double ratio = Convert.ToDouble(res.Values[0], CultureInfo.InvariantCulture);
-        try
-        {
-            var payload = new CloudPayload { Id = src.Id, Count = src.Loaded, Points = src.Pts, ColorsRgb = src.Col, Source = src.Source };
-            var (outs, _) = await Task.Run(() =>
-            {
-                var sampled = CloudPointIO.RandomSample(payload, ratio);
-                return (new[] { sampled }, (string?)null);
-            });
-            var id = $"随机采样#{_toolSeq++}";
-            AddToolEntity(id, outs[0], src);
-            _ctx?.SetStatus($"随机下采样完成：{src.Loaded:N0} → {outs[0].Count:N0} 点（{id}）");
-            Draw();
-        }
-        catch (Exception ex) { _ctx?.SetStatus($"随机下采样失败：{ex.Message}"); }
-    }
-
-    private async void OutlierTool()
-    {
-        var src = PickWorkingEntity();
-        if (src is null) { _ctx?.SetStatus("此工具需要先有加载完成的点云实体"); return; }
-        if (src.Loaded > 20_000_000)
-        {
-            _ctx?.SetStatus($"离群点滤波邻域查询成本高——当前 {src.Loaded:N0} 点太大，请先 🎲 抽稀（建议 ≤2000 万）");
-            return;
-        }
-        // 默认半径 = 包围盒对角线的 0.5%（自适应尺度）
-        var diag = (src.BoundsMax - src.BoundsMin).Length;
-        double defRadius = Math.Max(1e-4, diag * 0.005);
-        var op = new CloudToolOps.ToolOp
-        {
-            Id = "tool.sor", Name = $"离群点滤波 · {src.Id}",
-            Description = "半径邻域计数滤波（SOR 的格网加速等价实现）：半径内邻居 < 阈值的孤立点剔除，输出内点为新实体。半径默认=包围盒对角 0.5%；大数据先抽稀再滤波",
-            DllPath = "", Entry = "",
-            Params = new[]
-            {
-                new CloudToolOps.ToolParam { Name = "radius", Label = "邻域半径", Type = "number", Default = defRadius.ToString("F4", CultureInfo.InvariantCulture), Min = 1e-6 },
-                new CloudToolOps.ToolParam { Name = "min_neighbors", Label = "最少邻居数", Type = "int", Default = "5", Min = 1, Max = 500 },
-            },
-        };
-        var win = TopLevel.GetTopLevel(this) as Window;
-        ToolParamResult? res;
-        try { res = await ToolParamDialog.ShowAsync(win, op); }
-        catch (Exception ex) { _ctx?.SetStatus($"工具对话框打开失败：{ex.Message}"); return; }
-        if (res is null) return;   // 豁免：取消=用户意图，无需反馈（W4 审计）
-        double radius = Convert.ToDouble(res.Values[0], CultureInfo.InvariantCulture);
-        int minN = Convert.ToInt32(res.Values[1], CultureInfo.InvariantCulture);
-        try
-        {
-            var payload = new CloudPayload { Id = src.Id, Count = src.Loaded, Points = src.Pts, ColorsRgb = src.Col, Source = src.Source };
-            _ctx?.SetStatus($"离群点滤波执行中…（{src.Loaded:N0} 点）");
-            var (outs, _) = await Task.Run(() =>
-            {
-                var (kept, removed) = CloudPointIO.StatisticOutlierRemove(payload, radius, minN);
-                return (new[] { kept }, removed);
-            });
-            var id = $"去噪#{_toolSeq++}";
-            AddToolEntity(id, outs[0], src);
-            _ctx?.SetStatus($"离群点滤波完成：剔除 {((long)src.Loaded - outs[0].Count):N0} 个离群点，保留 {outs[0].Count:N0} 点（{id}）");
-            Draw();
-        }
-        catch (Exception ex) { _ctx?.SetStatus($"离群点滤波失败：{ex.Message}"); }
-    }
-
-    private void MergeTool()
-    {
-        var sources = _clouds.Values.Where(c => _renderer.IsVisible(c.Id) && c.Loaded > 0)
-                                    .OrderBy(c => c.Id, StringComparer.OrdinalIgnoreCase)
-                                    .ToList();
-        if (sources.Count < 2)
-        {
-            _ctx?.SetStatus("合并需要至少两个可见的已加载实体（隐藏不需要的实体即可参与选择）");
-            return;
-        }
-        try
-        {
-            // 世界坐标合并：各实体点先过自身变换（渲染即所见）
-            var parts = new List<CloudPayload>();
-            foreach (var c in sources)
-            {
-                var pts = new float[c.Loaded * 3];
-                for (int i = 0; i < c.Loaded; i++)
-                {
-                    pts[i * 3] = (float)(c.Xform[0] * c.Pts[i * 3] + c.Xform[1] * c.Pts[i * 3 + 1] + c.Xform[2] * c.Pts[i * 3 + 2] + c.Xform[3]);
-                    pts[i * 3 + 1] = (float)(c.Xform[4] * c.Pts[i * 3] + c.Xform[5] * c.Pts[i * 3 + 1] + c.Xform[6] * c.Pts[i * 3 + 2] + c.Xform[7]);
-                    pts[i * 3 + 2] = (float)(c.Xform[8] * c.Pts[i * 3] + c.Xform[9] * c.Pts[i * 3 + 1] + c.Xform[10] * c.Pts[i * 3 + 2] + c.Xform[11]);
-                }
-                parts.Add(new CloudPayload { Id = c.Id, Count = c.Loaded, Points = pts, ColorsRgb = c.Col });
-            }
-            var merged = CloudPointIO.Merge(parts);
-            var id = $"合并#{_toolSeq++}";
-            SetCloud(merged.Count, merged.Points, merged.ColorsRgb, "工具", id);   // 合并结果取景（Xform=单位阵）
-            _ctx?.SetStatus($"合并完成：{string.Join(" + ", sources.Select(s => $"{s.Id}({s.Loaded:N0})"))} → {id}（{merged.Count:N0} 点）");
-            Draw();
-        }
-        catch (Exception ex) { _ctx?.SetStatus($"合并失败：{ex.Message}"); }
-    }
-
-    private async void ImportTool()
-    {
-        var top = TopLevel.GetTopLevel(this);
-        if (top is null) return;
-        var files = await top.StorageProvider.OpenFilePickerAsync(new Avalonia.Platform.Storage.FilePickerOpenOptions
-        {
-            Title = "导入点云（PLY / XYZ / CSV）",
-            AllowMultiple = false,
-            FileTypeFilter = new[]
-            {
-                new Avalonia.Platform.Storage.FilePickerFileType("点云文件") { Patterns = new[] { "*.ply", "*.las", "*.xyz", "*.csv", "*.txt", "*.pts" } },
-            },
-        });
-        var file = files.FirstOrDefault();
-        if (file is null) return;
-        var path = file.Path.LocalPath;
-        _ctx?.SetStatus($"导入中…{System.IO.Path.GetFileName(path)}");
-        try
-        {
-            var payload = await Task.Run(() => CloudPointIO.LoadFrom(path));
-            if (payload.Count <= 0) throw new Exception("文件不含有效点");
-            var id = string.IsNullOrWhiteSpace(payload.Id) ? $"导入#{_toolSeq++}" : payload.Id;
-            SetCloud(payload.Count, payload.Points, payload.ColorsRgb, "导入", id);   // 新数据源取景
-            _ctx?.SetStatus($"导入完成：{System.IO.Path.GetFileName(path)} → {id}（{payload.Count:N0} 点" +
-                            (payload.ColorsRgb is null ? "，无颜色" : "，含 RGB") + "）");
-        }
-        catch (Exception ex)
-        {
-            _ctx?.SetStatus($"导入失败：{ex.Message}");
-        }
-    }
-
-    private async void ExportTool()
-    {
-        var src = PickWorkingEntity();
-        if (src is null) { _ctx?.SetStatus("此工具需要先有加载完成的点云实体"); return; }
-        var top = TopLevel.GetTopLevel(this);
-        if (top is null) return;
-        var file = await top.StorageProvider.SaveFilePickerAsync(new Avalonia.Platform.Storage.FilePickerSaveOptions
-        {
-            Title = "导出点云（PLY 含 RGB / XYZ 文本）",
-            SuggestedFileName = src.Id,
-            DefaultExtension = "ply",
-            FileTypeChoices = new[]
-            {
-                new Avalonia.Platform.Storage.FilePickerFileType("PLY（ascii，含颜色与法线）") { Patterns = new[] { "*.ply" } },
-                new Avalonia.Platform.Storage.FilePickerFileType("LAS 1.2") { Patterns = new[] { "*.las" } },
-                new Avalonia.Platform.Storage.FilePickerFileType("XYZ 文本") { Patterns = new[] { "*.xyz" } },
-            },
-        });
-        if (file is null) return;
-        var path = file.Path.LocalPath;
-        _ctx?.SetStatus($"导出中…{System.IO.Path.GetFileName(path)}");
-        try
-        {
-            var payload = new CloudPayload { Id = src.Id, Count = src.Loaded, Points = src.Pts, ColorsRgb = src.Col, Source = src.Source };
-            float[]? nrm = _renderer.TryGetNormals(src.Id, out var n) && n is not null && n.Length >= payload.Count * 3 ? n : null;
-            await Task.Run(() => CloudPointIO.SaveTo(path, payload, nrm));
-            _ctx?.SetStatus($"导出完成：{src.Id}({src.Loaded:N0} 点{(nrm is not null ? "，含法线" : "")}) → {path}");
-        }
-        catch (Exception ex)
-        {
-            _ctx?.SetStatus($"导出失败：{ex.Message}");
-        }
+        _ctx?.SetStatus($"已聚焦「{src.Id}」（{LoadedOf(src):N0} 点）");
     }
 
     private string? _workingEntity;                   // 树面板显式指定的工作实体（M7 联动）
@@ -3411,19 +1898,19 @@ public sealed class Cloud3DView : UserControl, IDisposable, IPanelParamsProvider
     /// <summary>树面板点选实体 → 工作实体跟随（工具条 F/E/S 等作用于该实体）。</summary>
     public void SetWorkingEntity(string? id)
     {
-        if (id is not null && _clouds.ContainsKey(id)) _workingEntity = id;
+        if (id is not null && Document.ContainsId(id)) _workingEntity = id;
         else _workingEntity = null;
-        UpdateStatsText();   // 工作实体切换 → 「实体统计」分段跟随刷新（事件驱动）
+        _params.UpdateStatsText();   // 工作实体切换 → 「实体统计」分段跟随刷新（事件驱动；B3 迁 CloudParamsPanelController）
     }
 
-    /// <summary>工作实体：树显式指定 → 有选区者优先 → 第一个可见已加载 → 任意已加载。</summary>
-    private CloudData? PickWorkingEntity()
+    /// <summary>工作实体（D3c 单账本=文档实体）：树显式指定 → 有选区者优先 → 第一个可见已加载 → 任意已加载。</summary>
+    private EntityView? PickWorkingEntity()
     {
-        if (_workingEntity is not null && _clouds.TryGetValue(_workingEntity, out var we) && we.Loaded > 0)
+        if (_workingEntity is not null && Document.Find(_workingEntity) is { } we && LoadedOf(we) > 0)
             return we;
-        return _clouds.Values.FirstOrDefault(c => c.SelCount > 0 && c.Loaded > 0)
-        ?? _clouds.Values.FirstOrDefault(c => _renderer.IsVisible(c.Id) && c.Loaded > 0)
-        ?? _clouds.Values.FirstOrDefault(c => c.Loaded > 0);
+        return Document.Entities.FirstOrDefault(c => (c.Selection?.Count ?? 0) > 0 && LoadedOf(c) > 0)
+        ?? Document.Entities.FirstOrDefault(c => _renderer.IsVisible(c.Id) && LoadedOf(c) > 0)
+        ?? Document.Entities.FirstOrDefault(c => LoadedOf(c) > 0);
     }
 
     /// <summary>点对配准模式：交替拾取两片点云的对应点（第一对锁定移动实体），≥3 对后右键/Enter 应用刚体变换。</summary>
@@ -3490,7 +1977,11 @@ public sealed class Cloud3DView : UserControl, IDisposable, IPanelParamsProvider
         Draw();
     }
 
-    /// <summary>应用点对配准：世界坐标收集 → Horn 刚体解 → 移动实体 Xform 复合（M×旧）→ 状态栏报 RMS。</summary>
+    /// <summary>应用点对配准：世界坐标收集 → Horn 刚体解 → 移动实体变换复合（M×旧）→ 状态栏报 RMS。
+    /// D3c 收编（§五点 2）：变换直改改经 TransformEntityCmd（recordHistory:false=现行为非撤销路径）
+    /// 供能——Changed(Transformed) → 映射表 ApplyTransform 渲染跟随 + 树刷新广播（原账本直写 +
+    /// 渲染器 SetEntityTransform 直调 + CloudsChanged 手动触发三段摘除；D2a 期漏挂镜像的姊妹站点
+    /// 随事件路径自然覆盖）。</summary>
     private void ApplyRegistPairs()
     {
         if (_registPairs.Count < 3)
@@ -3511,23 +2002,21 @@ public sealed class Cloud3DView : UserControl, IDisposable, IPanelParamsProvider
                 rf[i * 3] = b.X; rf[i * 3 + 1] = b.Y; rf[i * 3 + 2] = b.Z;
             }
             var (m, rms) = CloudRegist.ComputeRigid(mv, rf);
-            if (!_clouds.TryGetValue(_registMovingCloud!, out var moving))
+            if (Document.Find(_registMovingCloud!) is not { } moving)
                 throw new Exception("移动实体不存在");
             var nx = new double[16];
             for (int i = 0; i < 4; i++)
                 for (int j = 0; j < 4; j++)
                 {
                     double s = 0;
-                    for (int k = 0; k < 4; k++) s += m[i * 4 + k] * moving.Xform[k * 4 + j];
+                    for (int k = 0; k < 4; k++) s += m[i * 4 + k] * moving.Transform[k * 4 + j];
                     nx[i * 4 + j] = s;
                 }
-            moving.Xform = nx;
-            _renderer.SetEntityTransform(moving.Id, moving.Xform);
+            Document.Apply(new TransformEntityCmd(moving.Id, nx, $"点对粗配准「{moving.Id}」"), recordHistory: false);
             int pairs = _registPairs.Count;
             string movingName = moving.Id;
             EndRegistMode();
             Draw();
-            CloudsChanged?.Invoke();
             _ctx?.SetStatus($"点对粗配准完成：{pairs} 对 → RMS {rms:F4}（「{movingName}」已移动）——可再跑 ⚙「手动配准(ICP)」精配");
         }
         catch (Exception ex)
@@ -3547,20 +2036,6 @@ public sealed class Cloud3DView : UserControl, IDisposable, IPanelParamsProvider
     private void UpdateRegistLines()
     {
         var mvp = _renderer.LastMvp;
-        double ProjX(Vector3 w)
-        {
-            float cw = mvp.M14 * w.X + mvp.M24 * w.Y + mvp.M34 * w.Z + mvp.M44;
-            if (cw <= 1e-6f) return double.NaN;
-            float cc = mvp.M11 * w.X + mvp.M21 * w.Y + mvp.M31 * w.Z + mvp.M41;
-            return (cc / cw + 1) * 0.5;
-        }
-        double ProjY(Vector3 w)
-        {
-            float cw = mvp.M14 * w.X + mvp.M24 * w.Y + mvp.M34 * w.Z + mvp.M44;
-            if (cw <= 1e-6f) return double.NaN;
-            float cc = mvp.M12 * w.X + mvp.M22 * w.Y + mvp.M32 * w.Z + mvp.M42;
-            return 0.5 - cc / cw * 0.5;
-        }
         for (int i = 0; i < _registPairs.Count; i++)
         {
             var line = (Line)_registLayer.Children[i];
@@ -3580,121 +2055,6 @@ public sealed class Cloud3DView : UserControl, IDisposable, IPanelParamsProvider
             line.StartPoint = new Point(ax * _vpW / _scaling, ay * _vpH / _scaling);
             line.EndPoint = new Point(bx * _vpW / _scaling, by * _vpH / _scaling);
         }
-    }
-
-    /// <summary>执行工具算子：单输入 = 有选区者优先（重发全量点），否则第一个可见实体；
-    /// 双输入（对比/配准）= 对话框选基准/被测（预选：有选区者与其余首个可见实体）。
-    /// 对话框取消/执行失败仅提示；输出点云逐个成新实体，成功消息进状态栏。</summary>
-    private async void RunToolOp(CloudToolOps.ToolOp op)
-    {
-        var sel = _clouds.Values.FirstOrDefault(c => c.SelCount > 0 && c.Loaded > 0);
-        var visible = _clouds.Values.Where(c => _renderer.IsVisible(c.Id) && c.Loaded > 0).ToList();
-        var src = sel ?? visible.FirstOrDefault() ?? _clouds.Values.FirstOrDefault(c => c.Loaded > 0);
-        if (src is null)
-        {
-            _ctx?.SetStatus($"「{op.Name}」需要先有加载完成的点云实体");
-            return;
-        }
-
-        // 双实体候选（加载完成的可见实体，选区优先排序）
-        List<string>? choices = op.CloudInputs == 2
-            ? visible.Select(c => c.Id).ToList()
-            : null;
-        if (choices is not null && choices.Count < 2)
-        {
-            _ctx?.SetStatus($"「{op.Name}」需要两个可见的已加载点云实体（基准/被测）——当前只有 {choices.Count} 个");
-            return;
-        }
-        if (choices is not null && sel is not null)
-        {
-            choices.Remove(src.Id);
-            choices.Insert(0, src.Id);
-        }
-
-        var prefill = BuildRoiPrefill(op, src);
-        var win = TopLevel.GetTopLevel(this) as Window;
-        ToolParamResult? res;
-        try { res = await ToolParamDialog.ShowAsync(win, op, prefill, choices, (sel?.Id, null)); }
-        catch (Exception ex) { _ctx?.SetStatus($"工具对话框打开失败：{ex.Message}"); return; }
-        if (res is null) return;   // 豁免：取消=用户意图，无需反馈（W4 审计）
-
-        var inputs = new List<CloudPayload>();
-        if (op.CloudInputs == 2 && choices is not null)
-        {
-            foreach (var cid in new[] { res.CloudA, res.CloudB })
-            {
-                if (cid is null || !_clouds.TryGetValue(cid, out var c) || c.Loaded <= 0)
-                {
-                    _ctx?.SetStatus($"「{op.Name}」基准/被测实体无效");
-                    return;
-                }
-                inputs.Add(new CloudPayload { Id = c.Id, Count = c.Loaded, Points = c.Pts, ColorsRgb = c.Col, Source = c.Source });
-            }
-        }
-        else
-        {
-            inputs.Add(new CloudPayload { Id = src.Id, Count = src.Loaded, Points = src.Pts, ColorsRgb = src.Col, Source = src.Source });
-        }
-
-        _ctx?.SetStatus($"「{op.Name}」执行中…（{string.Join(" vs ", inputs.Select(i => i.Id))}）");
-        try
-        {
-            var (outs, msg) = await Task.Run(() => _tools.Invoke(op, inputs, res.Values));
-            var created = new List<string>();
-            foreach (var oc in outs)
-            {
-                if (oc.Count <= 0 || oc.Points.Length < oc.Count * 3) continue;
-                var id = $"{op.Name}#{_toolSeq++}";
-                SetCloud(oc.Count, oc.Points, oc.ColorsRgb, "工具", id);
-                created.Add($"{id}({oc.Count:N0})");
-            }
-            _ctx?.SetStatus($"「{op.Name}」完成：{created.Count} 个输出" + (created.Count > 0 ? $" {string.Join("、", created)}" : "")
-                            + (msg is null ? "" : $" | {msg}"));
-        }
-        catch (Exception ex)
-        {
-            _ctx?.SetStatus($"「{op.Name}」失败：{ex.Message}");
-        }
-    }
-
-    /// <summary>工具参数预填：①ROI 类（x/y/w/h、roi_*）= 最近框选的世界包围盒；②剖面类（x0/y0/x1/y1）=
-    /// 最后一条量测线两端点的世界坐标。无可用来源返回 null（对话框用声明默认值）。</summary>
-    private Dictionary<string, string>? BuildRoiPrefill(CloudToolOps.ToolOp op, CloudData src)
-    {
-        var map = new Dictionary<string, string>();
-        if (_lastSelBounds is { } r)
-        {
-            void Fill(string n, string? v)
-            {
-                if (v is not null && op.Params.Any(p => p.Name == n)) map[n] = v;
-            }
-            Fill("x", r.x.ToString("F3", CultureInfo.InvariantCulture));
-            Fill("roi_x", r.x.ToString("F3", CultureInfo.InvariantCulture));
-            Fill("y", r.y.ToString("F3", CultureInfo.InvariantCulture));
-            Fill("roi_y", r.y.ToString("F3", CultureInfo.InvariantCulture));
-            Fill("w", r.w.ToString("F3", CultureInfo.InvariantCulture));
-            Fill("roi_w", r.w.ToString("F3", CultureInfo.InvariantCulture));
-            Fill("width", r.w.ToString("F3", CultureInfo.InvariantCulture));
-            Fill("h", r.h.ToString("F3", CultureInfo.InvariantCulture));
-            Fill("roi_h", r.h.ToString("F3", CultureInfo.InvariantCulture));
-            Fill("height", r.h.ToString("F3", CultureInfo.InvariantCulture));
-            Fill("z_low", r.z.ToString("F3", CultureInfo.InvariantCulture));
-            Fill("z_high", (r.z + 0.1).ToString("F3", CultureInfo.InvariantCulture));
-        }
-        if (_measurements.Count > 0 && op.Params.Any(p => p.Name is "x0" or "x1"))
-        {
-            var last = _measurements[^1];
-            var pa = WorldOf(last.Points[0].Cloud, last.Points[0].Index);
-            var pb = WorldOf(last.Points[^1].Cloud, last.Points[^1].Index);
-            if (pa is { } a && pb is { } b)
-            {
-                map["x0"] = a.X.ToString("F3", CultureInfo.InvariantCulture);
-                map["y0"] = a.Y.ToString("F3", CultureInfo.InvariantCulture);
-                map["x1"] = b.X.ToString("F3", CultureInfo.InvariantCulture);
-                map["y1"] = b.Y.ToString("F3", CultureInfo.InvariantCulture);
-            }
-        }
-        return map.Count > 0 ? map : null;
     }
 
     // ==================== 渲染呈现 ====================
@@ -3718,7 +2078,7 @@ public sealed class Cloud3DView : UserControl, IDisposable, IPanelParamsProvider
             _image.Source = _wb;
         }
 
-        bool isOrtho = _projCombo.SelectedIndex == 1;
+        bool isOrtho = _params.IsOrtho;   // 投影状态归 CloudParamsPanelController（B3 第二刀）
         // 屏显密度封顶：可见点数超过视口像素数（每像素至多 1 点）时按比例加大抽稀间隔
         long pixels = (long)_vpW * _vpH;
         long visible = _renderer.VisiblePoints;
@@ -3757,7 +2117,7 @@ public sealed class Cloud3DView : UserControl, IDisposable, IPanelParamsProvider
         _busSub = null;
         _busSubRemove?.Dispose();
         _busSubRemove = null;
-        _tools.Dispose();   // 算子工具 invoker（原生库句柄）
+        _toolRunner.Dispose();   // 算子工具 invoker（原生库句柄，B4 第三刀随工具体迁 runner）
         _renderer.Dispose();
         _wb?.Dispose();
         _wb = null;

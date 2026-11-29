@@ -72,7 +72,7 @@ public class CloudHistoryToCsvTests
     {
         var csv = CloudMeasurements.HistoryToCsv(Array.Empty<(double, double, double)>());
         Assert.StartsWith("seq,x,y,z", csv);
-        Assert.Equal(1, csv.Split('\n', StringSplitOptions.RemoveEmptyEntries).Length);   // 仅表头
+        Assert.Single(csv.Split('\n', StringSplitOptions.RemoveEmptyEntries));   // 仅表头
     }
 }
 

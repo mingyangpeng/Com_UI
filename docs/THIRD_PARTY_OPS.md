@@ -55,7 +55,32 @@ python tools/sync_alg.py sync --write                # 同步源码到 AlgProjec
 
 ### 1.1 从 C++ 标注生成 node.json（批量算子推荐）
 
-大批 native 算子的 `*.node.json` 不必手写：`tools/gen_node_json.py` 把 **C++ 导出函数上方的标注当作单一事实源**，自动生成/校验声明。当前 `AlgProject` 的 83 个算子已全部迁移到标注，可直接用 `check` 守护一致性。
+大批 native 算子的 `*.node.json` 不必手写：`tools/gen_node_json.py` 把 **C++ 导出函数上方的标注当作单一事实源**，自动生成/校验声明。当前 `AlgProject` 的 **105 个算子**已全部迁移到标注，可直接用 `check` 守护一致性。
+
+> **json 归属（2026-11-22 起生效）**：上游 alg 仓库**不再提供 node.json**——运行时的 node.json 一律由本地 `gen_node_json.py` 从 cpp 标注生成并管理（submodule 挂载点里的 json 视为上游遗留产物，管线设计性忽略；NodeJsonRegistry 也跳过该源码树）。**alg 会话 pull 之后必须跑 `sync_alg.py sync --write`**——漏跑 = 新算子声明不落地 + DLL 不重建 = 注册失败。
+
+### 1.2 原生 DLL 重建与部署（json/DLL 版本失配修复）
+
+症状：`算子 JSON 注册失败 ... Unable to find an entry point named 'XXX' in DLL` = 部署的 DLL 旧于 json 声明（新入口点未编入）。修复流程：
+
+```bash
+# 1) thrid SDK 用 junction 零拷贝链接（alg 主仓 D:/pmy/alg/thrid；用完删除）
+cmd /c "mklink /J comdll\algo\alg\thrid D:\pmy\alg\thrid"
+# 2) 配置 + Release 构建（首次全量约 10 分钟；产物在 comdll/algo/alg/build/output/Release/）
+cmake -S comdll/algo/alg -B comdll/algo/alg/build -DCMAKE_BUILD_TYPE=Release
+cmake --build comdll/algo/alg/build --config Release
+# 3) 部署：build/output/Release/{Point3DAlg,Image2DAlg,BusinessAlg,CommonAlg,ShapelyAlg}.dll → AlgProject/
+#    新增算子的 node.json 若上游未提交（json 本地生成），从 alg/integration/comui/ 拷到 AlgProject/
+# 4) 清理：删 junction（rm thrid）与 build 目录（约 189MB）
+# 5) 验证：python tools/audit_operators.py（五层对账，见下）+ check_node_json + 宿主启动日志 0 注册失败
+```
+
+### 1.3 五层对账（算子完整性一步核查）
+
+```bash
+python tools/audit_operators.py
+```
+逐层报告：① 源声明（submodule integration/comui）② 部署声明（AlgProject）双向差集 ③ 部署 DLL 文件在位 ④ 双方 assembly/method 一致性 ⑤ **DLL 导出表验证**（LoadLibraryEx DONT_RESOLVE + GetProcAddress，与运行时 NativeAlgo 同款解析 API——json 声明的每个 method 必须真在导出表里）。任一层缺口直接点名到算子。
 
 标注写在 `integration/comui/*_comui.cpp` 的导出函数正上方（JSONC）：
 

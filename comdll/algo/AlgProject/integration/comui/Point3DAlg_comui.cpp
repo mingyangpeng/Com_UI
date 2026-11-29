@@ -31,12 +31,15 @@ POINT3DALG_EXPORT void algo_free(void* p) {
 }
 
 // ---------------- 算子入口：体素下采样（node.json: alg.point3d.voxel_downsample） ----------------
+// 核心 C API：无——适配层内实现哈希格网体素下采样（PCL VoxelGrid 等价简化，
+// SoA 直进直出；与 filter_cloud method 0 语义一致，见 node.json 数值口径注记）。
 // 参数（按 node.json params 声明顺序）：leaf_size(number，唯一参数)。
-
+// 输入：1 片点云（rgb 在则颜色均值随行）；输出：1 片点云；消息通道：无。
+// 错误码：1 输入未连线；2 点云为空；3 内存不足。
 
 // @comui-node-begin
 // {
-//   "node": {"id":"alg.point3d.voxel_downsample","name":"体素下采样","group":"3D 点云","category":"处理","description":"点云体素网格下采样：哈希格网取每格质心+颜色均值（PCL VoxelGrid 等价实现，SoA 直进直出）"},
+//   "node": {"id":"alg.point3d.voxel_downsample","name":"体素下采样","group":"3D 点云","category":"处理","description":"点云体素网格下采样：哈希格网取每格质心+颜色均值（SoA 直进直出）。与 FilterCloud(voxel) 语义一致；数值口径：质心差 ≤~1.7e-5（本节点 double 累加 vs PCL float32 累加），非 dyadic leaf 格界可能不同——建议优先 2 的幂 leaf"},
 //   "inputs": [
 //     {"name":"输入","type":"cloud"}
 //   ],
@@ -125,15 +128,12 @@ static int GetIntParam(const AlgoCInput* in, int def) {
     return def;
 }
 
-static double GetDoubleParam(const AlgoCInput* in, double def) {
-    for (int i = 0; i < in->paramCount; i++)
-        if (in->params[i].kind == 0) return in->params[i].d;
-    return def;
-}
-
 // ---------------- 算子入口：SICK 扫描读取（node.json: alg.point3d.read_sick） ----------------
+// 核心 C API：Point3DAlg_ReadSickCloud。
 // 参数（按 node.json params 声明顺序）：folder(path) frame(int, <0=全部帧)；
 // 换算参数自动读取（recipe/common json，默认路径，见 Point3DAlg_api.h 注释）。
+// 输入：无输入端口；输出：点云（rgb=NULL，查看器按高度伪彩上色）；消息通道：无。
+// 错误码：1 未设置路径；2 读取失败（-4 配置/数据错误）；3 内存不足。
 
 // @comui-node-begin
 // {
@@ -180,11 +180,14 @@ POINT3DALG_EXPORT int Point3DAlg_ComuiReadSick(const AlgoCInput* in, AlgoCOutput
 }
 
 // ---------------- 算子入口：手动配准 ICP（node.json: alg.point3d.manual_regist） ----------------
-// 参数（按 node.json params 声明顺序，宿主 marshal 不带参数名）：strategy(int 1-6)
+// 核心 C API：Point3DAlg_RegistParseTransformText / RegistRun / RegistApplyTransform
+// 参数（按 node.json params 声明顺序，宿主 marshal 不带参数名）：strategy(int 1-7)
 // init_transform(text 16值逗号分隔) max_distance(number) max_iteration(int)；
 // 同 kind 参数以出现次序区分：第 1 个 int=strategy、第 2 个 int=max_iteration
 // 输入：两片点云（源/目标）；输出：配准后点云（ABI v1 无 text 通道，变换矩阵并入节点消息）
 // 初值建议用 Point3DAlg_RegistTool.exe（键盘粗调）导出的 regist_T_flat.txt 内容。
+// 错误码：1 输入未连线；2 点云为空 / 配准未收敛（fitness<0，变换未定义）；3 内存不足；
+//         0 成功（消息 = fitness/rmse/T/策略信息，manual_regist 消息先例）。
 
 } // extern "C"
 
@@ -305,10 +308,12 @@ extern "C" POINT3DALG_EXPORT int Point3DAlg_ComuiManualRegist(const AlgoCInput* 
 #endif   // POINT3DALG_HAS_PCL（ManualRegist）
 
 // ---------------- 算子入口：拱形球顶拟合（node.json: alg.point3d.dome_fit） ----------------
+// 核心 C API：Point3DAlg_DomeFit / DomeStatsOf。
 // 参数（按 node.json params 声明顺序提取，同 kind 参数以出现次序区分）：
 //   height_threshold(number) cluster_tolerance(number) min_points(int) max_fit_rms(number)
 // 输入：一片点云（基面 + bump 顶点，mm）；输出：每 bump 一个点的点云（x=apex_x,
 // y=apex_y, z=bump 高度 mm），消息通道返回高度统计（有效数/均值/σ/中位/范围）。
+// 错误码：1 输入未连线；2 点云为空；3 内存不足；4 拟合失败/无有效 bump。
 
 #ifdef POINT3DALG_HAS_PCL
 // @comui-node-begin
@@ -406,9 +411,11 @@ extern "C" POINT3DALG_EXPORT int Point3DAlg_ComuiDomeFit(const AlgoCInput* in, A
 #endif   // POINT3DALG_HAS_PCL（DomeFit）
 
 // ---------------- 算子入口：ROI 平面量测（node.json: alg.point3d.region_plane） ----------------
+// 核心 C API：Point3DAlg_RegionPlaneFit。
 // 参数（按 node.json params 声明顺序，全部 number）：x y w h（XY 矩形 ROI，mm）
 // 输入：一片点云（mm，z 为高度向）；无云输出，量测结果并入节点消息：
 //   高度（ROI 中心）/ 平面度 PV / σ / 内点数（ABI v1 无数值输出通道，manual_regist 同例）
+// 错误码：1 输入未连线；2 点云为空；4 量测失败（ROI 内点 < 3 或退化）。
 
 #ifdef POINT3DALG_HAS_PCL
 // @comui-node-begin
@@ -462,9 +469,12 @@ extern "C" POINT3DALG_EXPORT int Point3DAlg_ComuiRegionPlane(const AlgoCInput* i
 #endif   // POINT3DALG_HAS_PCL（RegionPlane）
 
 // ---------------- 算子入口：点云高度差对比（node.json: alg.point3d.cloud_diff） ----------------
-// 参数（按 node.json params 声明顺序，全部 number）：cell_size min_points diff_threshold
-// 输入：两片点云（clouds[0]=基准，clouds[1]=被测，XY 已对齐）；输出：差值点云
-//（每格一点 z=diff，正=被测高），统计并入消息（ABI v1 无数值输出通道）
+// 核心 C API：Point3DAlg_CloudDiff。
+// 参数（按 node.json params 声明顺序）：cell_size(number) min_points(int)
+// diff_threshold(number) align_search(number，>0 时先做 XY 粗对齐)
+// 输入：两片点云（clouds[0]=基准，clouds[1]=被测，XY 已对齐或 align_search>0 自动粗对齐）；
+// 输出：差值点云（每格一点 z=diff，正=被测高），统计并入消息（ABI v1 无数值输出通道）
+// 错误码：1 输入未连线；2 点云为空；3 内存不足；4 对比失败（两片云不重叠或格数据不足）。
 
 #ifdef POINT3DALG_HAS_PCL
 // @comui-node-begin
@@ -555,9 +565,11 @@ extern "C" POINT3DALG_EXPORT int Point3DAlg_ComuiCloudDiff(const AlgoCInput* in,
 #endif   // POINT3DALG_HAS_PCL（CloudDiff）
 
 // ---------------- 算子入口：高度切片圆/孔位量测（node.json: alg.point3d.circle_fit） ----------------
+// 核心 C API：Point3DAlg_DetectCircles。
 // 参数（按 node.json params 声明顺序）：z_low(number) z_high(number) cluster_tolerance(number)
 //                                        min_points(int) radius_min(number) radius_max(number)
 // 输入：一片点云（mm）；输出：每孔一点（x=圆心x, y=圆心y, z=半径），统计并入消息
+// 错误码：1 输入未连线；2 点云为空；3 内存不足；4 检测失败（参数非法）/高度带无切片点/无有效圆。
 
 #ifdef POINT3DALG_HAS_PCL
 // @comui-node-begin
@@ -651,9 +663,11 @@ extern "C" POINT3DALG_EXPORT int Point3DAlg_ComuiCircleFit(const AlgoCInput* in,
 #endif   // POINT3DALG_HAS_PCL（CircleFit）
 
 // ---------------- 算子入口：轮廓/截面量测（node.json: alg.point3d.profile） ----------------
+// 核心 C API：Point3DAlg_Profile。
 // 参数（按 node.json params 声明顺序，全部 number）：x0 y0 x1 y1 band bin_size
 // 输入：一片点云（mm）；输出：剖面点云（每格一点，实际线坐标 xy + z=格内中位高度），
 // 统计（z 范围/位置、台阶落差 max_step 及位置）并入消息
+// 错误码：1 输入未连线；2 点云为空；3 内存不足；4 剖面提取失败（带内无点或参数非法）。
 
 #ifdef POINT3DALG_HAS_PCL
 // @comui-node-begin
@@ -734,10 +748,15 @@ extern "C" POINT3DALG_EXPORT int Point3DAlg_ComuiProfile(const AlgoCInput* in, A
 #endif   // POINT3DALG_HAS_PCL（Profile）
 
 // ---------------- 算子入口：bump 全参数报表（node.json: alg.point3d.bump_report） ----------------
-// 参数（按 node.json 声明顺序）：height_threshold(number) cluster_tolerance(number)
-//   height_min(number) height_max(number) diameter_min(number) diameter_max(number)
+// 核心 C API：Point3DAlg_BumpReport。
+// 参数（按 node.json 声明顺序，11 个 number）：height_threshold(number)
+//   cluster_tolerance(number) height_min(number) height_max(number)
+//   diameter_min(number) diameter_max(number) nominal_pitch_x(number)
+//   nominal_pitch_y(number) nominal_origin_x(number) nominal_origin_y(number)
+//   pos_threshold(number)（nominal_pitch_x/y 均 >0 启用位置度判定）
 // 输入：一片点云；输出：每 bump 一点（x/y=球顶 XY，z=高度 mm），统计并入消息
 // （NG 位 bit0 高度越界 bit1 直径越界 bit2 截面校验失败）
+// 错误码：1 输入未连线；2 点云为空；3 内存不足；4 报表失败（未检出 bump）。
 
 #ifdef POINT3DALG_HAS_PCL
 // @comui-node-begin
@@ -957,8 +976,8 @@ extern "C" POINT3DALG_EXPORT int Point3DAlg_ComuiLoadCloud(const AlgoCInput* in,
 #endif   // POINT3DALG_HAS_PCL（LoadCloud）
 
 // ---------------- 算子入口：点云滤波/降采样（node.json: alg.point3d.filter_cloud） ----------------
-// method 与 params 布局以 Point3DAlg_api.h 注释表为权威口径（method 0~10 全量开放）。
-// 固定参数集：node.json 声明 1 个 method(int) + 1 个 field(int) + 20 个 number，
+// method 与 params 布局以 Point3DAlg_api.h 注释表为权威口径（method 0~13 全量开放）。
+// 固定参数集：node.json 声明 1 个 method(int) + 1 个 field(int) + 23 个 number，
 // 适配层按 method 分支组装该布局的 params 数组：
 //   0 voxel              [leaf_size, min_points_per_voxel]
 //   1 random             [sample_size, seed]
@@ -973,21 +992,24 @@ extern "C" POINT3DALG_EXPORT int Point3DAlg_ComuiLoadCloud(const AlgoCInput* in,
 //   10 approxVoxel       [leaf]（1.3.0 新增；leaf 复用 node.json 的 leaf_size
 //                        参数——语义同为体素边长，格点质心与 method 0 可有
 //                        微小偏差，PCL ApproximateVoxelGrid 大点云快速版）
+//   11 conditionalRemoval [cond_op(0=AND 1=OR), x_min..z_max（复用方法 9 的六值
+//                        区间参数；闭区间，±inf 无界）]（1.7.0 新增）
+//   12 medianFilter      [median_window(>=3，奇数；偶数自动 +1)]（1.7.0 新增）
+//   13 gridMinimum       [grid_cell(>0)]（1.7.0 新增——每格保留 z 最低点，地面提取）
 // 消息通道："filter in=N out=M method=K"。
 // 错误码：1 输入未连线；2 点云为空/核心层内存不足（-4/-99）；3 参数非法（-3）/输出组装内存不足；
 //         4 滤波后无点（-2）。（接口文档口径：输出组装 OOM 归 3，MoveCloudOut 先例）
 
 #ifdef POINT3DALG_HAS_PCL
-
 // @comui-node-begin
 // {
-//   "node": {"id":"alg.point3d.filter_cloud","name":"点云滤波","group":"3D 点云","category":"处理","description":"点云滤波/降采样（PCL，method 0~9 全量）：体素质心/随机/等间隔/最远点采样、剔除非有限点、去重、直通/条件滤波、统计/半径离群剔除；未用参数保持默认跳过；输出无颜色（查看器按高度伪彩上色），in/out 点数并入节点消息"},
+//   "node": {"id":"alg.point3d.filter_cloud","name":"点云滤波","group":"3D 点云","category":"处理","description":"点云滤波/降采样（PCL，method 0~13 全量）：体素质心/随机/等间隔/最远点采样、剔除非有限点、去重、直通/条件滤波、统计/半径离群剔除、近似体素降采样、复合条件滤波（1.7.0）、中值滤波（1.7.0）、格网最低点（1.7.0）；未用参数保持默认跳过；输出无颜色（查看器按高度伪彩上色），in/out 点数并入节点消息"},
 //   "inputs": [
 //     {"name":"输入","type":"cloud"}
 //   ],
 //   "params": [
-//     {"name":"method","label":"滤波方法","type":"int","default":0,"min":0,"max":9,"description":"0=voxel体素质心降采样 1=random随机采样 2=uniform等间隔采样 3=farthest最远点采样 4=removeNonFinite剔除非有限点 5=removeDuplicates去重 6=passThrough直通滤波 7=statisticalOutlier统计离群剔除 8=radiusOutlier半径离群剔除 9=conditionalXYZ条件滤波"},
-//     {"name":"leaf_size","label":"体素边长(method 0)","type":"number","default":0.01,"min":0.0001,"max":1000000,"description":"method 0：体素边长（三轴同值，>0；每格输出质心）"},
+//     {"name":"method","label":"滤波方法","type":"int","default":0,"min":0,"max":13,"description":"0=voxel体素质心降采样 1=random随机采样 2=uniform等间隔采样 3=farthest最远点采样 4=removeNonFinite剔除非有限点 5=removeDuplicates去重 6=passThrough直通滤波 7=statisticalOutlier统计离群剔除 8=radiusOutlier半径离群剔除 9=conditionalXYZ条件滤波 10=approxVoxel近似体素降采样（大点云快速） 11=conditionalRemoval复合条件滤波（1.7.0，cond_op+六值区间，闭区间） 12=medianFilter中值滤波（1.7.0） 13=gridMinimum格网最低点（1.7.0，地面提取）"},
+//     {"name":"leaf_size","label":"体素边长(method 0/10)","type":"number","default":0.01,"min":0.0001,"max":1000000,"description":"method 0/10：体素边长（三轴同值，>0；method 0 每格输出质心，method 10 近似体素）"},
 //     {"name":"min_points_per_voxel","label":"格最少点数(method 0)","type":"number","default":0,"min":0,"max":1000000,"description":"method 0 可选：每体素最少点数（0 = 不过滤）"},
 //     {"name":"sample_size","label":"采样点数(method 1)","type":"number","default":10000,"min":1,"max":100000000,"description":"method 1：随机采样目标点数（>= 点数时返回副本）"},
 //     {"name":"seed","label":"随机种子(method 1)","type":"number","default":0,"min":0,"max":2147483647,"description":"method 1 可选：随机种子（固定可复现）"},
@@ -1007,7 +1029,10 @@ extern "C" POINT3DALG_EXPORT int Point3DAlg_ComuiLoadCloud(const AlgoCInput* in,
 //     {"name":"y_min","label":"Y下限(method 9)","type":"number","default":-1000000,"min":-1000000,"max":1000000,"description":"method 9：y 下限"},
 //     {"name":"y_max","label":"Y上限(method 9)","type":"number","default":1000000,"min":-1000000,"max":1000000,"description":"method 9：y 上限"},
 //     {"name":"z_min","label":"Z下限(method 9)","type":"number","default":-1000000,"min":-1000000,"max":1000000,"description":"method 9：z 下限"},
-//     {"name":"z_max","label":"Z上限(method 9)","type":"number","default":1000000,"min":-1000000,"max":1000000,"description":"method 9：z 上限"}
+//     {"name":"z_max","label":"Z上限(method 9/11)","type":"number","default":1000000,"min":-1000000,"max":1000000,"description":"method 9：z 上限（开区间，不含）；method 11：z 上界（闭区间，含；大于该值的点被剔除）"},
+//     {"name":"cond_op","label":"条件组合(方法11)","type":"number","default":0,"min":0,"max":1,"description":"method 11：0=AND 三轴全部满足才保留 1=OR 任一轴满足即保留（复用方法 9 的六值区间参数，闭区间，±inf 无界）"},
+//     {"name":"median_window","label":"中值窗口(方法12)","type":"number","default":5,"min":3,"max":1000,"description":"method 12：中值滤波窗口（>=3，偶数自动 +1；椒盐噪声/有序点云平滑）"},
+//     {"name":"grid_cell","label":"格网边长(方法13)","type":"number","default":1.0,"min":0.0001,"max":1000000,"description":"method 13：格网边长（>0，与坐标同单位；每格保留 z 最低点——地面提取）"}
 //   ],
 //   "outputs": [
 //     {"name":"输出","type":"cloud"}
@@ -1024,11 +1049,11 @@ extern "C" POINT3DALG_EXPORT int Point3DAlg_ComuiFilterCloud(const AlgoCInput* i
     int method = 0, field = 2;
     if (const AlgoCParam* p = FindParam(in, 1, 0)) method = p->i;
     if (const AlgoCParam* p = FindParam(in, 1, 1)) field = p->i;
-    if (method < 0 || method > 10) { out->error = "method 仅支持 0~10（见节点参数说明）"; return 3; }
+    if (method < 0 || method > 13) { out->error = "method 仅支持 0~13（见节点参数说明）"; return 3; }
     if (field < 0 || field > 2) { out->error = "field 仅支持 0=x/1=y/2=z"; return 3; }
 
-    double v[20] = { 0 };
-    for (int i = 0; i < 20; ++i)
+    double v[23] = { 0 };
+    for (int i = 0; i < 23; ++i)
         if (const AlgoCParam* p = FindParam(in, 0, i)) v[i] = p->d;
     // v 声明序（= node.json params 中 number 的声明序）：
     //   0 leaf_size  1 min_points_per_voxel  2 sample_size  3 seed
@@ -1036,7 +1061,9 @@ extern "C" POINT3DALG_EXPORT int Point3DAlg_ComuiFilterCloud(const AlgoCInput* i
     //   8 limit_min  9 limit_max             10 mean_k      11 std_dev_mul
     //   12 radius    13 min_neighbors        14 x_min 15 x_max
     //   16 y_min 17 y_max  18 z_min 19 z_max
-    double params[6];
+    //  20 cond_op(0=AND 1=OR，method 11)  21 median_window(方法 12)
+    //  22 grid_cell(方法 13)
+    double params[7];
     int pc = 0;
     switch (method) {
         case 0:  params[0] = v[0];  params[1] = v[1];  pc = 2; break;   // voxel
@@ -1050,6 +1077,13 @@ extern "C" POINT3DALG_EXPORT int Point3DAlg_ComuiFilterCloud(const AlgoCInput* i
         case 7:  params[0] = v[10]; params[1] = v[11]; pc = 2; break;   // statisticalOutlier
         case 8:  params[0] = v[12]; params[1] = v[13]; pc = 2; break;   // radiusOutlier
         case 10: params[0] = v[0];                     pc = 1; break;   // approxVoxel（leaf 复用 leaf_size）
+        case 11: params[0] = v[20];                    // conditionalRemoval（1.7.0——
+                 params[1] = v[14]; params[2] = v[15]; //  复用 method 9 的六值区间参数
+                 params[3] = v[16]; params[4] = v[17]; //  + op 组合方式；闭区间 ±inf 无界）
+                 params[5] = v[18]; params[6] = v[19];
+                 pc = 7; break;
+        case 12: params[0] = v[21];                    pc = 1; break;   // medianFilter（1.7.0）
+        case 13: params[0] = v[22];                    pc = 1; break;   // gridMinimum（1.7.0）
         default: params[0] = v[14]; params[1] = v[15]; params[2] = v[16];
                  params[3] = v[17]; params[4] = v[18]; params[5] = v[19];
                  pc = 6; break;                                         // conditionalXYZ
@@ -1626,25 +1660,26 @@ extern "C" POINT3DALG_EXPORT int Point3DAlg_ComuiFitCircle2D(const AlgoCInput* i
 //   method 3 circle3D [cx,cy,cz, nx,ny,nz(圆平面单位法向), r]
 //   method 4 cone     [ax,ay,az, dx,dy,dz(单位轴), angle(半开角弧度)]
 //   method 5 line3D   [px,py,pz, dx,dy,dz(单位方向)]（1.3.0 新增，6 值）
+//   method 6 torus    [cx,cy,cz, dx,dy,dz(单位轴,符号不定), R(主半径), r(管半径)]
+//                     （1.4.0 新增，8 值；PCL 1.9 无环面模型，底层全自研）
 // 模型支持度（PCL 1.9 限制，底层自动回退不报错）：sphere 的 MSAC 回退 RANSAC；
 // cylinder/cone 仅 RANSAC（fit 参数被忽略）；circle3D 的 fit/threshold 复用内部
-// 平面拟合口径；plane/line3D 三种 fit 均支持。out_coeffs 预分配 8（>= 布局最长
-// 7）免两段式调用。
+// 平面拟合口径；plane/line3D/torus 三种 fit 均支持（torus 的 0/1 = 采样稳健层、
+// 2 = 确定性多候选 LM）。out_coeffs 预分配 12（= 布局最长 ellipsoid 12，1.8.0）免两段式调用。
 // 输入：一片点云；无云输出，系数与内点数并入节点消息（manual_regist 先例）。
 // 错误码：1 输入未连线；2 点云为空/内存不足；3 参数非法（-3）；4 拟合失败（-2：
-//         无局内点/退化——点数不足、投影共线、圆锥不收敛）。
+//         无局内点/退化——点数不足、投影共线、圆锥不收敛、环面内点<8）。
 
 #ifdef POINT3DALG_HAS_PCL
-
 // @comui-node-begin
 // {
-//   "node": {"id":"alg.point3d.fit_model","name":"通用几何拟合","group":"3D 点云","category":"处理","description":"通用几何拟合（RANSAC/MSAC/LMS）：method 0=平面[a,b,c,d] 1=球[cx,cy,cz,r] 2=圆柱[轴点+单位轴向+半径] 3=3D圆[圆心+圆平面法向+半径] 4=圆锥[顶点+单位轴向+半开角弧度]；系数布局与内点数并入节点消息（圆柱/圆锥仅 RANSAC——PCL 1.9 限制，fit 参数被忽略；球 MSAC 自动回退 RANSAC）"},
+//   "node": {"id":"alg.point3d.fit_model","name":"通用几何拟合","group":"3D 点云","category":"处理","description":"通用几何拟合（RANSAC/MSAC/LMS）：method 0=平面[a,b,c,d] 1=球[cx,cy,cz,r] 2=圆柱[轴点+单位轴向+半径] 3=3D圆[圆心+圆平面法向+半径] 4=圆锥[顶点+单位轴向+半开角弧度] 5=空间直线[线上一点+单位方向] 6=圆环面[中心+单位轴+主半径R+管半径r] 7=平行平面·轴约束+Z[a,b,c,d]（1.7.0——竖直墙面，eps 5°） 8=垂直平面·轴约束+Z[a,b,c,d]（1.7.0——水平台面/端面） 9=线段[线上一点+单位方向]（1.7.0，SACMODEL_STICK）；系数布局与内点数并入节点消息（圆柱/圆锥仅 RANSAC——PCL 1.9 限制，fit 参数被忽略；球 MSAC 自动回退 RANSAC；平面/空间直线/圆环面三种 fit 均支持——圆环面为自研实现，LMS=确定性多候选 LM，高外点比例建议 RANSAC/MSAC）"},
 //   "inputs": [
 //     {"name":"输入","type":"cloud"}
 //   ],
 //   "params": [
-//     {"name":"method","label":"拟合模型","type":"int","default":0,"min":0,"max":4,"description":"0=plane 平面 1=sphere 球 2=cylinder 圆柱 3=circle3D 三维圆 4=cone 圆锥"},
-//     {"name":"fit","label":"拟合方法","type":"int","default":0,"min":0,"max":2,"description":"0=RANSAC 1=MSAC 2=LMS(LMEDS)；sphere 不支持 MSAC（回退 RANSAC），cylinder/cone 仅 RANSAC"},
+//     {"name":"method","label":"拟合模型","type":"int","default":0,"min":0,"max":10,"description":"0=plane 平面 1=sphere 球 2=cylinder 圆柱 3=circle3D 三维圆 4=cone 圆锥 5=line3D 空间直线 6=torus 圆环面（1.4.0 新增） 7=parallelPlane 平行平面·轴约束+Z（1.7.0） 8=perpendicularPlane 垂直平面·轴约束+Z（1.7.0） 9=stick 线段（1.7.0） 10=ellipsoid 椭球（1.8.0，仅 RANSAC）"},
+//     {"name":"fit","label":"拟合方法","type":"int","default":0,"min":0,"max":2,"description":"0=RANSAC 1=MSAC 2=LMS(LMEDS)；sphere 不支持 MSAC（回退 RANSAC），cylinder/cone 仅 RANSAC，torus 三种均支持（LMS=确定性多候选 LM）"},
 //     {"name":"distance_threshold","label":"内点距离阈值","type":"number","default":0.05,"min":0.0001,"max":1000000,"description":"局内点判定距离阈值（与坐标同单位，>0）"}
 //   ],
 //   "outputs": [],
@@ -1662,21 +1697,22 @@ extern "C" POINT3DALG_EXPORT int Point3DAlg_ComuiFitModel(const AlgoCInput* in, 
     if (const AlgoCParam* p = FindParam(in, 1, 0)) method = p->i;
     if (const AlgoCParam* p = FindParam(in, 1, 1)) fit = p->i;
     if (const AlgoCParam* p = FindParam(in, 0, 0)) dist_thr = p->d;
-    if (method < 0 || method > 5) {
-        out->error = "method 仅支持 0=plane/1=sphere/2=cylinder/3=circle3D/4=cone/5=line3D"; return 3;
+    if (method < 0 || method > 10) {
+        out->error = "method 仅支持 0=plane/1=sphere/2=cylinder/3=circle3D/4=cone/5=line3D/6=torus/"
+                     "7=parallelPlane/8=perpendicularPlane/9=stick/10=ellipsoid"; return 3;
     }
     if (fit < 0 || fit > 2) { out->error = "fit 仅支持 0=RANSAC/1=MSAC/2=LMS"; return 3; }
     if (dist_thr <= 0.0) { out->error = "distance_threshold 须 > 0"; return 3; }
 
     Point3DAlg_PointCloud pin = CloudViewOf(src);
-    double coeffs[8] = { 0 };
+    double coeffs[12] = { 0 };   // 布局最长 = ellipsoid 12（1.8.0；此前 8 = torus）
     int coeff_count = 0;
     int* inliers = NULL;
     int inlier_count = 0;
-    const int rc = Point3DAlg_FitModel(&pin, method, fit, dist_thr, coeffs, 8,
+    const int rc = Point3DAlg_FitModel(&pin, method, fit, dist_thr, coeffs, 12,
                                        &inliers, &inlier_count);
     if (rc == -3) { out->error = "拟合失败（method/fit 越界或 distance_threshold<=0）"; return 3; }
-    if (rc == -2) { out->error = "拟合失败：无局内点/退化（点数不足、投影共线、圆锥不收敛）"; return 4; }
+    if (rc == -2) { out->error = "拟合失败：无局内点/退化（点数不足、投影共线、圆锥不收敛、环面内点<8、并行/垂直平面轴约束下无平面）"; return 4; }
     if (rc != 0)  { out->error = "拟合失败（内存不足或内部异常）"; return 2; }
 
     static char msg[512];
@@ -1715,6 +1751,38 @@ extern "C" POINT3DALG_EXPORT int Point3DAlg_ComuiFitModel(const AlgoCInput* in, 
             snprintf(msg, sizeof(msg),
                      "line3D p=(%.6f, %.6f, %.6f) dir=(%.6f, %.6f, %.6f) | 内点 %d/%d",
                      coeffs[0], coeffs[1], coeffs[2], coeffs[3], coeffs[4], coeffs[5],
+                     inlier_count, src->count);
+            break;
+        case 6:
+            snprintf(msg, sizeof(msg),
+                     "torus c=(%.6f, %.6f, %.6f) axis=(%.6f, %.6f, %.6f) R=%.6f r=%.6f | 内点 %d/%d",
+                     coeffs[0], coeffs[1], coeffs[2], coeffs[3], coeffs[4], coeffs[5],
+                     coeffs[6], coeffs[7],
+                     inlier_count, src->count);
+            break;
+        case 7:
+            snprintf(msg, sizeof(msg),
+                     "parallel_plane a=%.6f b=%.6f c=%.6f d=%.6f | 内点 %d/%d fit=%d（轴约束 +Z）",
+                     coeffs[0], coeffs[1], coeffs[2], coeffs[3],
+                     inlier_count, src->count, fit);
+            break;
+        case 8:
+            snprintf(msg, sizeof(msg),
+                     "perpendicular_plane a=%.6f b=%.6f c=%.6f d=%.6f | 内点 %d/%d fit=%d（轴约束 +Z）",
+                     coeffs[0], coeffs[1], coeffs[2], coeffs[3],
+                     inlier_count, src->count, fit);
+            break;
+        case 9:
+            snprintf(msg, sizeof(msg),
+                     "stick p=(%.6f, %.6f, %.6f) dir=(%.6f, %.6f, %.6f) | 内点 %d/%d",
+                     coeffs[0], coeffs[1], coeffs[2], coeffs[3], coeffs[4], coeffs[5],
+                     inlier_count, src->count);
+            break;
+        case 10:
+            snprintf(msg, sizeof(msg),
+                     "ellipsoid c=(%.6f, %.6f, %.6f) axes=(%.6f, %.6f, %.6f) rv=(%.4f, %.4f, %.4f) | 内点 %d/%d",
+                     coeffs[0], coeffs[1], coeffs[2], coeffs[3], coeffs[4], coeffs[5],
+                     coeffs[6], coeffs[7], coeffs[8],
                      inlier_count, src->count);
             break;
     }
@@ -1889,9 +1957,186 @@ extern "C" POINT3DALG_EXPORT int Point3DAlg_ComuiMeasureCloud(const AlgoCInput* 
 }
 #endif   // POINT3DALG_HAS_PCL（MeasureCloud）
 
+// ---------------- 算子入口：GD&T 几何公差（node.json: alg.point3d.gdt，1.5.0） ----------------
+// 参数（按声明顺序）：method(int 0~3) fit(int 0~2，method 0/1) distance_threshold(number，
+//                     method 0/1) match_radius(number，method 2) theoretical(text，method 2：
+//                     理论孔位 "x0,y0,x1,y1,..."，上限 128 位) plane_params(text，method 3：
+//                     平面方程 "a,b,c,d")
+// method 与 out_values 布局（Point3DAlg_api.h §9.10a 权威口径）：
+//   0 roundness          9 [roundness, cx,cy,cz, nx,ny,nz, r]（圆度 = 圆周局内点
+//                          径向残差峰峰值；fit/threshold 口径同 fit_model circle3D）
+//   1 cylinderForm       8 [form, px,py,pz, dx,dy,dz, r]（圆柱度；PCL 仅 RANSAC，
+//                          fit 被忽略）
+//   2 positionDeviation  4T [dx,dy,dist,measured_idx]×T（位置度偏差表；measured
+//                          = 输入点云逐点 XY；消息给 T/paired/max 汇总——逐孔值
+//                          无消息通道承载，C 宿主可直调 C API 拿全表）
+//   3 planeResiduals     N（逐点有符号残差；消息给 n/min/max/mean 汇总）
+// 输入：clouds[0]（method 0~2 = 被测要素；method 2 = 实测圆心点云；method 3 = 被测点云）。
+// 错误码：1 输入未连线；2 点云为空/内存不足；3 参数非法（-3/文本解析失败）；
+//         4 业务失败（-2：拟合失败/内点不足/无有效实测点）。
+
+#ifdef POINT3DALG_HAS_PCL
+// @comui-node-begin
+// {
+//   "node": {"id":"alg.point3d.gdt","name":"GD&T 几何公差","group":"3D 点云","category":"处理","description":"GD&T 几何公差度量（method 0~3）：0=圆度（3D 圆拟合后圆周局内点径向残差峰峰值，fit/threshold 口径同通用拟合 circle3D） 1=圆柱度（圆柱局内点到轴距离与半径之差峰峰值，PCL 仅 RANSAC，fit 被忽略） 2=位置度偏差表（理论孔位 vs 实测圆心就近贪心配对，theoretical 逗号分隔 x0,y0,x1,y1,...，消息给 T/配对数/最大偏差汇总） 3=平面有符号残差（plane_params 平面方程 a,b,c,d，消息给 n/min/max/mean 汇总）；结果并入节点消息（逐孔明细/逐点残差需 C 宿主直调 C API 获取）"},
+//   "inputs": [
+//     {"name":"输入","type":"cloud"}
+//   ],
+//   "params": [
+//     {"name":"method","label":"公差项","type":"int","default":0,"min":0,"max":3,"description":"0=圆度 1=圆柱度 2=位置度 3=平面残差"},
+//     {"name":"fit","label":"拟合算法(方法0/1)","type":"int","default":0,"min":0,"max":2,"description":"0=RANSAC 1=MSAC 2=LMS；method 1 圆柱度 PCL 仅 RANSAC（被忽略），method 2/3 不使用"},
+//     {"name":"distance_threshold","label":"内点阈值(方法0/1)","type":"number","default":0.05,"min":0.0001,"max":1000000,"description":"method 0/1：拟合局内点距离阈值（>0，与坐标同单位）"},
+//     {"name":"match_radius","label":"配对半径(方法2)","type":"number","default":1.0,"min":0,"max":1000000,"description":"method 2：理论孔位与实测圆心的配对半径（>=0，0=仅精确重合；与坐标同单位）"},
+//     {"name":"theoretical","label":"理论孔位(方法2)","type":"text","default":"","description":"method 2：理论孔位坐标逗号分隔 x0,y0,x1,y1,...（上限 128 孔；实测 = 输入点云逐点 XY）"},
+//     {"name":"plane_params","label":"平面方程(方法3)","type":"text","default":"","description":"method 3：平面方程 4 值逗号分隔 a,b,c,d（法向零向量报错；残差 = n·p+d 真实距离口径，非归一法向内部除 |n|）"}
+//   ],
+//   "outputs": [],
+//   "source": {"files": ["integration/comui/Point3DAlg_comui.cpp","integration/comui/comui_native_abi.h","src/AlgExport.h","src/Point3DAlg/include/Point3DAlg_api.h","src/Point3DAlg/Point3DAlg_CloudOps.cpp","src/ShapelyAlg/CloudProcessor.h","src/ShapelyAlg/CloudProcessor.cpp"], "includes": ["src","src/ShapelyAlg"]}
+// }
+// @comui-node-end
+extern "C" POINT3DALG_EXPORT int Point3DAlg_ComuiGdt(const AlgoCInput* in, AlgoCOutput* out) {
+    memset(out, 0, sizeof(*out));
+    if (in->cloudCount < 1 || !in->clouds) { out->error = "输入未连线"; return 1; }
+    const AlgoCCloud* src = &in->clouds[0];
+    if (src->count <= 0 || !src->xyz) { out->error = "输入点云为空"; return 2; }
+
+    int method = 0, fit = 0;
+    double dist_thr = 0.05, match_radius = 1.0;
+    if (const AlgoCParam* p = FindParam(in, 1, 0)) method = p->i;
+    if (const AlgoCParam* p = FindParam(in, 1, 1)) fit = p->i;
+    if (const AlgoCParam* p = FindParam(in, 0, 0)) dist_thr = p->d;
+    if (const AlgoCParam* p = FindParam(in, 0, 1)) match_radius = p->d;
+    if (method < 0 || method > 3) {
+        out->error = "method 仅支持 0=圆度/1=圆柱度/2=位置度/3=平面残差";
+        return 3;
+    }
+    if ((method == 0 || method == 1) && dist_thr <= 0.0) {
+        out->error = "distance_threshold 须 > 0（method 0/1 局内点阈值）"; return 3;
+    }
+    if (method == 2 && match_radius < 0.0) {
+        out->error = "match_radius 须 >= 0"; return 3;
+    }
+
+    // params 组装：method 2 取 text#0 theoretical = [match_radius, 理论孔位...]
+    // （ParseDoubleList 上限 257 = 1 + 2×128）；method 3 取 text#1 plane_params
+    // = [a,b,c,d]；method 0/1 无 params
+    double params[257] = { 0 };
+    int pc = 0;
+    if (method == 2) {
+        const AlgoCParam* pp = FindParam(in, 2, 0);
+        const int n = pp ? ParseDoubleList(pp->s, params, 257) : 0;
+        if (n < 0) { out->error = "theoretical 含非数值内容（需逗号分隔 x,y 列表）"; return 3; }
+        if (n < 3 || (n - 1) % 2 != 0) {
+            out->error = "theoretical 需 match_radius + 偶数个坐标（x0,y0,x1,y1,...，至少 1 孔）";
+            return 3;
+        }
+        params[0] = match_radius;
+        pc = n;
+    } else if (method == 3) {
+        const AlgoCParam* pp = FindParam(in, 2, 1);   // plane_params 是 text#1（text#0 = theoretical，method 2 专用）
+        const int n = pp ? ParseDoubleList(pp->s, params, 4) : 0;
+        if (n < 0) { out->error = "plane_params 含非数值内容（需逗号分隔数字）"; return 3; }
+        if (n != 4) {
+            out->error = "plane_params 需 4 个数值（平面方程 a,b,c,d，逗号分隔）";
+            return 3;
+        }
+        pc = 4;
+    }
+
+    // out_values 预分配：method 2 = 4T（T = (n-1)/2）；method 3 = 逐点 N；
+    // method 0/1 固定 9/8——统一给足容量免两段式
+    const int cap = (method == 2) ? (pc - 1) * 2
+                  : (method == 3) ? src->count
+                  : 16;
+    double* vals = (double*)malloc(sizeof(double) * (size_t)(cap > 0 ? cap : 1));
+    if (!vals) { out->error = "内存不足"; return 2; }
+    int vn = 0;
+    Point3DAlg_PointCloud pin;
+    pin.xyz = (float*)src->xyz; pin.count = src->count;
+    int rc = 0;
+    if (method == 0)
+        rc = Point3DAlg_MeasureCircleRoundness(&pin, fit, dist_thr, vals, cap, &vn);
+    else if (method == 1)
+        rc = Point3DAlg_MeasureCylinderForm(&pin, fit, dist_thr, vals, cap, &vn);
+    else if (method == 2)
+        rc = Point3DAlg_MeasurePositionDeviation(&pin, params, pc, vals, cap, &vn);
+    // method 3 走 float 出参分支（逐点残差），见下方单独处理；此处 rc 保持 0
+    if (rc == -3) {
+        free(vals);
+        out->error = "参数非法（fit/threshold/match_radius/theoretical/plane_params 布局或取值不符）";
+        return 3;
+    }
+    if (rc == -2) {
+        free(vals);
+        out->error = "度量失败：拟合失败/内点不足/无有效实测点";
+        return 4;
+    }
+    if (rc == -1) {
+        free(vals);
+        out->error = "输入点云为空或点数不足"; return 2;
+    }
+    if (rc != 0) { free(vals); out->error = "度量失败（内存不足或内部异常）"; return 2; }
+
+    static char msg[512];
+    if (method == 0) {
+        snprintf(msg, sizeof(msg),
+                 "roundness=%.6f c=(%.4f, %.4f, %.4f) n=(%.4f, %.4f, %.4f) r=%.4f",
+                 vals[0], vals[1], vals[2], vals[3], vals[4], vals[5], vals[6], vals[7]);
+    } else if (method == 1) {
+        snprintf(msg, sizeof(msg),
+                 "form=%.6f p=(%.4f, %.4f, %.4f) dir=(%.4f, %.4f, %.4f) r=%.4f",
+                 vals[0], vals[1], vals[2], vals[3], vals[4], vals[5], vals[6], vals[7]);
+    } else if (method == 2) {
+        // 偏差表汇总：T 总位 / 配对成功 / 最大偏差（逐孔明细无消息通道）
+        const int tCnt = vn / 4;
+        int paired = 0;
+        double dmax = 0.0;
+        for (int i = 0; i < tCnt; ++i) {
+            if ((int)vals[(size_t)i * 4 + 3] >= 0) {
+                ++paired;
+                if (vals[(size_t)i * 4 + 2] > dmax) dmax = vals[(size_t)i * 4 + 2];
+            }
+        }
+        snprintf(msg, sizeof(msg),
+                 "position T=%d paired=%d max_dist=%.6f match_radius=%.4f",
+                 tCnt, paired, dmax, match_radius);
+    }
+    free(vals);
+
+    if (method == 3) {
+        // 逐点残差（float 出参）：消息给 n/min/max/mean 汇总
+        float* res = NULL;
+        int nR = 0;
+        const int rc3 = Point3DAlg_PlaneResiduals(&pin, params, 4, &res, &nR);
+        if (rc3 == -3) { out->error = "plane_params 需 4 个数值（a,b,c,d），法向不得为零向量"; return 3; }
+        if (rc3 == -1) { out->error = "输入点云为空"; return 2; }
+        if (rc3 != 0) { out->error = "度量失败（内存不足或内部异常）"; return 2; }
+        double rmin = 0.0, rmax = 0.0, rsum = 0.0;
+        int nf = 0;
+        if (nR > 0) {
+            int first = 1;
+            for (int i = 0; i < nR; ++i) {
+                const float r = res[i];
+                if (!isfinite((double)r)) continue;   // 非有限点 → NaN，不入统计
+                if (first) { rmin = rmax = r; first = 0; }
+                else { if (r < rmin) rmin = r; if (r > rmax) rmax = r; }
+                rsum += r;
+                ++nf;
+            }
+        }
+        Point3DAlg_FreeBuffer(res);
+        snprintf(msg, sizeof(msg),
+                 "residuals n=%d finite=%d min=%.6f max=%.6f mean=%.6f",
+                 nR, nf, rmin, rmax, nf > 0 ? rsum / nf : 0.0);
+    }
+    out->error = msg;
+    return 0;
+}
+#endif   // POINT3DALG_HAS_PCL（GD&T）
+
 // ---------------- 算子入口：分割与聚类（node.json: alg.point3d.segment_cloud） ----------------
-// method 与 params 布局以 Point3DAlg_api.h 注释表为权威口径（method 0~4 全量开放）。
-// 固定参数集（filter_cloud 先例）：node.json 声明 1 个 method(int) + 13 个 number，
+// method 与 params 布局以 Point3DAlg_api.h 注释表为权威口径（method 0~7 全量开放）。
+// 固定参数集（filter_cloud 先例）：node.json 声明 1 个 method(int) + 25 个 number，
 // 适配层按 method 分支组装该布局的 params 数组（未用参数保持默认跳过）：
 //   0 planeRANSAC      [distance_threshold=v0]
 //   1 euclideanCluster [cluster_tolerance=v1, min_size=v2, max_size=v3]
@@ -1899,6 +2144,12 @@ extern "C" POINT3DALG_EXPORT int Point3DAlg_ComuiMeasureCloud(const AlgoCInput* 
 //   3 regionGrowing    [k_neighbors=v6, smoothness_deg=v7, curvature_thresh=v8,
 //                       min_size=v9, max_size=v10]（法线由接口内部按 k_neighbors 估计）
 //   4 planesMulti      [distance_threshold=v0, max_planes=v11, min_inliers=v12]
+//   5 conditionalEuclidean（1.6.0）[cluster_tolerance=v1, min_size=v2, max_size=v3,
+//                       max_height_diff=v13]（高度差约束连通——台阶/叠层分层）
+//   6 groundPlane（1.6.0）[max_window_size=v14, slope=v15, initial_distance=v16,
+//                       max_distance=v17, cell_size=v18]（PMF 地面/非地面恒 2 段）
+//   7 minCut（1.6.0）   [sigma=v19, source_weight=v20, radius=v21,
+//                       种子 xyz=v22..v24]（图割前景 1 段；种子 = 前景点）
 // 输出：点数最多的一段点云——node.json 输出端口静态，无法声明可变段数（ABI v1
 // 虽支持多 cloud 数组输出，宿主按 outputs 端口顺序只取第 1 个），故取最大段；
 // 总段数与各段点数（段序 = C API 返回序，多为点数降序）并入节点消息。
@@ -1908,12 +2159,12 @@ extern "C" POINT3DALG_EXPORT int Point3DAlg_ComuiMeasureCloud(const AlgoCInput* 
 #ifdef POINT3DALG_HAS_PCL
 // @comui-node-begin
 // {
-//   "node": {"id":"alg.point3d.segment_cloud","name":"点云分割聚类","group":"3D 点云","category":"处理","description":"点云分割/聚类（method 0~4）：0=主平面RANSAC分割(恒2段：平面内点+其余) 1=欧式聚类 2=DBSCAN密度聚类(噪声丢弃) 3=区域生长(内部自动估计法线) 4=多平面迭代；输出点数最多的一段点云（输出端口静态、无法声明可变段数），总段数与各段点数并入节点消息；平面方程等详情接 fit_model 另取；未用参数保持默认跳过"},
+//   "node": {"id":"alg.point3d.segment_cloud","name":"点云分割聚类","group":"3D 点云","category":"处理","description":"点云分割/聚类（method 0~7）：0=主平面RANSAC分割(恒2段：平面内点+其余) 1=欧式聚类 2=DBSCAN密度聚类(噪声丢弃) 3=区域生长(内部自动估计法线) 4=多平面迭代 5=条件欧氏聚类·高度差约束(1.6.0——台阶/叠层按高度分层) 6=地面分割PMF(1.6.0——恒2段：地面+非地面) 7=minCut图割前景分割(1.6.0——需前景种子点)；输出点数最多的一段点云（输出端口静态、无法声明可变段数），总段数与各段点数并入节点消息；平面方程等详情接 fit_model 另取；未用参数保持默认跳过"},
 //   "inputs": [
 //     {"name":"输入","type":"cloud"}
 //   ],
 //   "params": [
-//     {"name":"method","label":"分割方法","type":"int","default":1,"min":0,"max":4,"description":"0=planeRANSAC主平面分割 1=euclideanCluster欧式聚类 2=dbscan密度聚类 3=regionGrowing区域生长 4=planesMulti多平面迭代"},
+//     {"name":"method","label":"分割方法","type":"int","default":1,"min":0,"max":7,"description":"0=planeRANSAC主平面分割 1=euclideanCluster欧式聚类 2=dbscan密度聚类 3=regionGrowing区域生长 4=planesMulti多平面迭代 5=conditionalEuclidean条件欧氏聚类(高度差约束) 6=groundPlane地面分割(PMF) 7=minCut图割前景分割"},
 //     {"name":"distance_threshold","label":"平面距离阈值(方法0/4)","type":"number","default":0.05,"min":0.0001,"max":1000000,"description":"method 0/4：平面分割距离阈值（>0）"},
 //     {"name":"cluster_tolerance","label":"聚类容差(方法1)","type":"number","default":0.2,"min":0.0001,"max":1000000,"description":"method 1：欧式聚类容差（>0，典型 2~5 倍点距）"},
 //     {"name":"min_size","label":"最小簇点数(方法1)","type":"number","default":10,"min":1,"max":100000000,"description":"method 1：最小簇点数（>=1）"},
@@ -1926,7 +2177,19 @@ extern "C" POINT3DALG_EXPORT int Point3DAlg_ComuiMeasureCloud(const AlgoCInput* 
 //     {"name":"min_size_rg","label":"最小区域点数(方法3)","type":"number","default":10,"min":1,"max":100000000,"description":"method 3：最小区域点数（>=1）"},
 //     {"name":"max_size_rg","label":"最大区域点数(方法3)","type":"number","default":1000000,"min":1,"max":100000000,"description":"method 3：最大区域点数（>= 最小区域点数）"},
 //     {"name":"max_planes","label":"最多平面数(方法4)","type":"number","default":2,"min":1,"max":1000,"description":"method 4：最多检出的平面数（>=1）"},
-//     {"name":"min_inliers","label":"最少平面内点(方法4)","type":"number","default":100,"min":3,"max":100000000,"description":"method 4：每个平面最少内点数（>=3）"}
+//     {"name":"min_inliers","label":"最少平面内点(方法4)","type":"number","default":100,"min":3,"max":100000000,"description":"method 4：每个平面最少内点数（>=3）"},
+//     {"name":"max_height_diff","label":"最大高度差(方法5)","type":"number","default":1.0,"min":0.0001,"max":1000000,"description":"method 5：相邻连通点的最大高度差（>0；z 差超过该值的相邻点不连通——台阶/叠层分层口径）"},
+//     {"name":"pmf_window","label":"窗口上限(方法6)","type":"number","default":20,"min":1,"max":1000,"description":"method 6：PMF 渐进形态学最大窗口尺寸（>=1，网格单位）"},
+//     {"name":"pmf_slope","label":"坡度(方法6)","type":"number","default":1.0,"min":0.0001,"max":1000,"description":"method 6：PMF 地形坡度系数（>0，越大保留越陡地形）"},
+//     {"name":"pmf_initial","label":"初始距离(方法6)","type":"number","default":0.5,"min":0.0001,"max":1000000,"description":"method 6：PMF 初始高度阈值（>0，与坐标同单位）"},
+//     {"name":"pmf_max_dist","label":"最大距离(方法6)","type":"number","default":3.0,"min":0.0001,"max":1000000,"description":"method 6：PMF 最终高度阈值（>0，与坐标同单位）"},
+//     {"name":"pmf_cell","label":"格网边长(方法6)","type":"number","default":1.0,"min":0.0001,"max":1000000,"description":"method 6：PMF 格网 cell 边长（>0，与坐标同单位）"},
+//     {"name":"mc_sigma","label":"sigma(方法7)","type":"number","default":0.5,"min":0.0001,"max":1000000,"description":"method 7：minCut 高斯平滑 sigma（>0，与坐标同单位）"},
+//     {"name":"mc_weight","label":"源点权重(方法7)","type":"number","default":3.0,"min":0.0001,"max":1000000,"description":"method 7：minCut 源点权重（>0，越大前景越收紧）"},
+//     {"name":"mc_radius","label":"图构建半径(方法7)","type":"number","default":1.0,"min":0.0001,"max":1000000,"description":"method 7：minCut 图构建邻域半径（>0，与坐标同单位，PCL setRadius）"},
+//     {"name":"seed_x","label":"种子X(方法7)","type":"number","default":0,"min":-1000000000,"max":1000000000,"description":"method 7：前景种子点 X（须落在前景物体上）"},
+//     {"name":"seed_y","label":"种子Y(方法7)","type":"number","default":0,"min":-1000000000,"max":1000000000,"description":"method 7：前景种子点 Y"},
+//     {"name":"seed_z","label":"种子Z(方法7)","type":"number","default":0,"min":-1000000000,"max":1000000000,"description":"method 7：前景种子点 Z"}
 //   ],
 //   "outputs": [
 //     {"name":"最大段","type":"cloud"}
@@ -1942,19 +2205,23 @@ extern "C" POINT3DALG_EXPORT int Point3DAlg_ComuiSegmentCloud(const AlgoCInput* 
 
     int method = 1;
     if (const AlgoCParam* p = FindParam(in, 1, 0)) method = p->i;
-    if (method < 0 || method > 4) {
-        out->error = "method 仅支持 0=planeRANSAC/1=euclideanCluster/2=dbscan/3=regionGrowing/4=planesMulti";
+    if (method < 0 || method > 7) {
+        out->error = "method 仅支持 0=planeRANSAC/1=euclideanCluster/2=dbscan/3=regionGrowing/"
+                     "4=planesMulti/5=conditionalEuclidean/6=groundPlane/7=minCut";
         return 3;
     }
 
-    double v[13] = { 0 };
-    for (int i = 0; i < 13; ++i)
+    double v[25] = { 0 };
+    for (int i = 0; i < 25; ++i)
         if (const AlgoCParam* p = FindParam(in, 0, i)) v[i] = p->d;
     // v 声明序（= node.json params 中 number 的声明序）：
     //   0 distance_threshold  1 cluster_tolerance  2 min_size  3 max_size
     //   4 eps  5 min_points  6 k_neighbors  7 smoothness_deg  8 curvature_thresh
     //   9 min_size_rg  10 max_size_rg  11 max_planes  12 min_inliers
-    double params[5];
+    //  13 max_height_diff  14 pmf_window  15 pmf_slope  16 pmf_initial
+    //  17 pmf_max_dist  18 pmf_cell  19 mc_sigma  20 mc_weight  21 mc_radius
+    //  22 seed_x  23 seed_y  24 seed_z
+    double params[6];
     int pc = 0;
     switch (method) {
         case 0: params[0] = v[0];                                        pc = 1; break;
@@ -1962,7 +2229,13 @@ extern "C" POINT3DALG_EXPORT int Point3DAlg_ComuiSegmentCloud(const AlgoCInput* 
         case 2: params[0] = v[4]; params[1] = v[5];                      pc = 2; break;
         case 3: params[0] = v[6]; params[1] = v[7]; params[2] = v[8];
                 params[3] = v[9]; params[4] = v[10];                     pc = 5; break;
-        default: params[0] = v[0]; params[1] = v[11]; params[2] = v[12]; pc = 3; break;
+        case 4: params[0] = v[0]; params[1] = v[11]; params[2] = v[12]; pc = 3; break;
+        case 5: params[0] = v[1]; params[1] = v[2]; params[2] = v[3];
+                params[3] = v[13];                                       pc = 4; break;
+        case 6: params[0] = v[14]; params[1] = v[15]; params[2] = v[16];
+                params[3] = v[17]; params[4] = v[18];                    pc = 5; break;
+        default: params[0] = v[19]; params[1] = v[20]; params[2] = v[21];
+                 params[3] = v[22]; params[4] = v[23]; params[5] = v[24]; pc = 6; break;
     }
 
     Point3DAlg_PointCloud pin = CloudViewOf(src);
@@ -1971,7 +2244,7 @@ extern "C" POINT3DALG_EXPORT int Point3DAlg_ComuiSegmentCloud(const AlgoCInput* 
     const int rc = Point3DAlg_SegmentCloud(&pin, method, pc > 0 ? params : NULL, pc,
                                            &segs, &seg_count);
     if (rc == -3) { out->error = "分割失败（params 与 method 布局不符或取值非法，见 api.h 布局表）"; return 3; }
-    if (rc == -2) { out->error = "分割失败：无有效段（DBSCAN 全噪声、平面拟合失败或区域生长为空）"; return 4; }
+    if (rc == -2) { out->error = "分割失败：无有效段（DBSCAN 全噪声、平面拟合失败、区域生长为空、PMF 全非地面或 minCut 图割前景为空）"; return 4; }
     if (rc != 0)  { out->error = "分割失败（内存不足或内部异常）"; return 2; }
     if (!segs || seg_count <= 0) { out->error = "分割失败：返回段为空"; return 2; }
 
@@ -2742,6 +3015,190 @@ extern "C" POINT3DALG_EXPORT int Point3DAlg_ComuiRadiusSearch(const AlgoCInput* 
     return 0;
 }
 #endif   // POINT3DALG_HAS_PCL（RadiusSearch）
+
+// ---------------- 算子入口：Octree 体素检索（node.json: alg.point3d.octree_voxel_search） ----------------
+// Point3DAlg_OctreeVoxelSearch（1.8.0，api.h §9.9 tree 组）：查询点所在体素
+//（边长 resolution，与坐标同单位）内全部点（PCL voxelSearch，体素归属按
+// floor 划分）；dists = 到查询点欧氏距离，升序。
+// 参数（按 node.json params 声明顺序）：query_x query_y query_z resolution(number)。
+// 输入：一片点云；无输出端口，消息形态与 radius_search 同：
+//   "octree_voxel res=R hits=H query=(x,y,z) idx:dist ..."（前 30 组，900B 安全）。
+// 错误码：1 输入未连线；2 点云为空 / 内存不足或内部异常（-4/-99）；
+//         3 resolution<=0（-3 同口径）。
+// 内存契约：FreeSearchResult 成功/失败路径配对回收（knn_search 先例）。
+
+#ifdef POINT3DALG_HAS_PCL
+// @comui-node-begin
+// {
+//   "node": {"id":"alg.point3d.octree_voxel_search","name":"体素检索","group":"3D 点云","category":"处理","description":"Octree 体素检索（query 查询点 + resolution 体素边长）：返回查询点所在体素内全部点，按到查询点的欧氏距离升序（体素归属按 floor 划分）；查询体素无点属正常成功（hits=0，不报错）；无输出端口，消息恒以 octree_voxel res/hits 开头并列出前 30 组 idx:dist；定位：同体素点集提取 / 局部密度诊断 / voxel leaf 选参辅助"},
+//   "inputs": [
+//     {"name":"点云","type":"cloud"}
+//   ],
+//   "params": [
+//     {"name":"query_x","label":"查询点X","type":"number","default":0.0,"description":"查询点 X 坐标（与点云同单位）"},
+//     {"name":"query_y","label":"查询点Y","type":"number","default":0.0,"description":"查询点 Y 坐标"},
+//     {"name":"query_z","label":"查询点Z","type":"number","default":0.0,"description":"查询点 Z 坐标"},
+//     {"name":"resolution","label":"体素边长","type":"number","default":1.0,"min":1e-06,"description":"体素边长（>0，与点云坐标同单位；<=0 报参数非法）"}
+//   ],
+//   "outputs": [],
+//   "source": {"files": ["integration/comui/Point3DAlg_comui.cpp","integration/comui/comui_native_abi.h","src/AlgExport.h","src/Point3DAlg/include/Point3DAlg_api.h","src/Point3DAlg/Point3DAlg_CloudOps.cpp","src/ShapelyAlg/CloudProcessor.h","src/ShapelyAlg/CloudProcessor.cpp"], "includes": ["src","src/ShapelyAlg"]}
+// }
+// @comui-node-end
+extern "C" POINT3DALG_EXPORT int Point3DAlg_ComuiOctreeVoxelSearch(const AlgoCInput* in, AlgoCOutput* out) {
+    memset(out, 0, sizeof(*out));
+    if (in->cloudCount < 1 || !in->clouds) { out->error = "输入未连线"; return 1; }
+    const AlgoCCloud* src = &in->clouds[0];
+    if (src->count <= 0 || !src->xyz) { out->error = "输入点云为空"; return 2; }
+
+    double q[3] = { 0.0, 0.0, 0.0 };
+    for (int i = 0; i < 3; ++i)
+        if (const AlgoCParam* p = FindParam(in, 0, i)) q[i] = p->d;
+    double res = 1.0;
+    if (const AlgoCParam* p = FindParam(in, 0, 3)) res = p->d;
+    if (!(res > 0.0)) { out->error = "resolution 须 > 0（体素边长，与坐标同单位）"; return 3; }
+
+    Point3DAlg_PointCloud pin = CloudViewOf(src);
+    int* idxs = NULL;
+    float* dists = NULL;
+    int count = 0;
+    const int rc = Point3DAlg_OctreeVoxelSearch(&pin, q, res, &idxs, &dists, &count);
+    if (rc != 0)  { out->error = "体素检索失败（内存不足或内部异常）"; return 2; }
+
+    static char msg[900];
+    int pos = snprintf(msg, sizeof(msg), "octree_voxel res=%.4g hits=%d query=(%.4g,%.4g,%.4g) ",
+                       res, count, q[0], q[1], q[2]);
+    for (int i = 0; i < count && i < 30 && pos < (int)sizeof(msg) - 32; ++i)
+        pos += snprintf(msg + pos, sizeof(msg) - (size_t)pos, "%s%d:%.4g",
+                        i ? " " : "", idxs[i], (double)dists[i]);
+    Point3DAlg_FreeSearchResult(idxs, dists);   // 库 malloc，配对回收（NULL 安全）
+    out->error = msg;
+    return 0;
+}
+#endif   // POINT3DALG_HAS_PCL（OctreeVoxelSearch）
+
+// ---------------- 算子入口：Octree 盒检索（node.json: alg.point3d.octree_box_search） ----------------
+// Point3DAlg_OctreeBoxSearch（1.8.0）：轴对齐盒 [box_min, box_max] 内全部点
+//（PCL boxSearch，闭区间含边界点）；dists = 到盒中心欧氏距离，升序。
+// 参数（按 node.json params 声明顺序）：min_x min_y min_z max_x max_y max_z(number ×6)。
+// 输入：一片点云；无输出端口，消息：
+//   "octree_box hits=H box=[x0~x1,y0~y1,z0~z1] idx:dist ..."（前 30 组）。
+// 错误码：1 输入未连线；2 点云为空 / 内存不足或内部异常（-4/-99）；
+//         3 任一维 min>=max（-3 同口径）。
+// 内存契约：同体素检索——FreeSearchResult 配对回收。
+
+#ifdef POINT3DALG_HAS_PCL
+// @comui-node-begin
+// {
+//   "node": {"id":"alg.point3d.octree_box_search","name":"盒检索","group":"3D 点云","category":"处理","description":"Octree 盒检索（轴对齐盒 box_min~box_max）：返回盒内全部点（闭区间，含边界点），按到盒中心的欧氏距离升序；盒内无点属正常成功（hits=0，不报错）；无输出端口，消息恒以 octree_box hits/box 开头并列出前 30 组 idx:dist；定位：区域取点 / 盒域 AOI 裁选（半径球域之外的轴对齐盒查询，KdTree 无对应接口）"},
+//   "inputs": [
+//     {"name":"点云","type":"cloud"}
+//   ],
+//   "params": [
+//     {"name":"min_x","label":"盒下限X","type":"number","default":0.0,"description":"盒最小 X（每维须 min < max，含等值/NaN 报参数非法）"},
+//     {"name":"min_y","label":"盒下限Y","type":"number","default":0.0,"description":"盒最小 Y"},
+//     {"name":"min_z","label":"盒下限Z","type":"number","default":0.0,"description":"盒最小 Z"},
+//     {"name":"max_x","label":"盒上限X","type":"number","default":10.0,"description":"盒最大 X"},
+//     {"name":"max_y","label":"盒上限Y","type":"number","default":10.0,"description":"盒最大 Y"},
+//     {"name":"max_z","label":"盒上限Z","type":"number","default":10.0,"description":"盒最大 Z"}
+//   ],
+//   "outputs": [],
+//   "source": {"files": ["integration/comui/Point3DAlg_comui.cpp","integration/comui/comui_native_abi.h","src/AlgExport.h","src/Point3DAlg/include/Point3DAlg_api.h","src/Point3DAlg/Point3DAlg_CloudOps.cpp","src/ShapelyAlg/CloudProcessor.h","src/ShapelyAlg/CloudProcessor.cpp"], "includes": ["src","src/ShapelyAlg"]}
+// }
+// @comui-node-end
+extern "C" POINT3DALG_EXPORT int Point3DAlg_ComuiOctreeBoxSearch(const AlgoCInput* in, AlgoCOutput* out) {
+    memset(out, 0, sizeof(*out));
+    if (in->cloudCount < 1 || !in->clouds) { out->error = "输入未连线"; return 1; }
+    const AlgoCCloud* src = &in->clouds[0];
+    if (src->count <= 0 || !src->xyz) { out->error = "输入点云为空"; return 2; }
+
+    double bmin[3] = { 0.0, 0.0, 0.0 };
+    double bmax[3] = { 0.0, 0.0, 0.0 };
+    for (int i = 0; i < 3; ++i) {
+        if (const AlgoCParam* p = FindParam(in, 0, i)) bmin[i] = p->d;
+        if (const AlgoCParam* p = FindParam(in, 0, 3 + i)) bmax[i] = p->d;
+    }
+    for (int i = 0; i < 3; ++i) {
+        if (!(bmin[i] < bmax[i])) { out->error = "box 任一维须 min < max（轴对齐盒角点）"; return 3; }
+    }
+
+    Point3DAlg_PointCloud pin = CloudViewOf(src);
+    int* idxs = NULL;
+    float* dists = NULL;
+    int count = 0;
+    const int rc = Point3DAlg_OctreeBoxSearch(&pin, bmin, bmax, &idxs, &dists, &count);
+    if (rc != 0)  { out->error = "盒检索失败（内存不足或内部异常）"; return 2; }
+
+    static char msg[900];
+    int pos = snprintf(msg, sizeof(msg),
+                       "octree_box hits=%d box=[%.4g~%.4g,%.4g~%.4g,%.4g~%.4g] ",
+                       count, bmin[0], bmax[0], bmin[1], bmax[1], bmin[2], bmax[2]);
+    for (int i = 0; i < count && i < 30 && pos < (int)sizeof(msg) - 32; ++i)
+        pos += snprintf(msg + pos, sizeof(msg) - (size_t)pos, "%s%d:%.4g",
+                        i ? " " : "", idxs[i], (double)dists[i]);
+    Point3DAlg_FreeSearchResult(idxs, dists);   // 库 malloc，配对回收（NULL 安全）
+    out->error = msg;
+    return 0;
+}
+#endif   // POINT3DALG_HAS_PCL（OctreeBoxSearch）
+
+// ---------------- 算子入口：Octree 变化检测（node.json: alg.point3d.octree_change_detection） ----------------
+// Point3DAlg_OctreeChangeDetection（1.8.0）：对比云相对基准云新占体素的点索引
+//（PCL OctreePointCloudChangeDetector 双缓冲，min_resolution 决定变化粒度）；
+// dists 无距离语义（恒 0，api.h 口径），消息只列索引。
+// 参数（按 node.json params 声明顺序）：min_resolution(number)。
+// 输入：两片点云（clouds[0]=基准云，clouds[1]=对比云——cloud_diff 双云输入
+// 先例）；无输出端口，消息：
+//   "octree_change res=R base=B cmp=C new=N idx idx ..."（前 30 个索引）。
+// 基准云为空（已连线但 0 点）合法 → 对比云全部点新增（api.h 口径）。
+// 错误码：1 输入未连线（须两片）；2 对比云为空 / 内存不足或内部异常（-4/-99）；
+//         3 min_resolution<=0（-3 同口径）。
+// 内存契约：FreeSearchResult 配对回收（knn_search 先例）。
+
+#ifdef POINT3DALG_HAS_PCL
+// @comui-node-begin
+// {
+//   "node": {"id":"alg.point3d.octree_change_detection","name":"变化检测","group":"3D 点云","category":"处理","description":"Octree 变化检测（基准云 vs 对比云，双点云输入）：返回对比云中相对基准云新占体素（min_resolution 体素粒度）的点索引（0 新增属正常成功）；基准云为空时对比云全部点视为新增；无输出端口，消息恒以 octree_change res/base/cmp/new 开头并列出前 30 个索引；定位：双帧比对 / 上料位检测 / 工件进出场判定"},
+//   "inputs": [
+//     {"name":"基准云","type":"cloud"},
+//     {"name":"对比云","type":"cloud"}
+//   ],
+//   "params": [
+//     {"name":"min_resolution","label":"体素分辨率","type":"number","default":1.0,"min":1e-06,"description":"体素分辨率（>0，决定变化判定的空间粒度；<=0 报参数非法）"}
+//   ],
+//   "outputs": [],
+//   "source": {"files": ["integration/comui/Point3DAlg_comui.cpp","integration/comui/comui_native_abi.h","src/AlgExport.h","src/Point3DAlg/include/Point3DAlg_api.h","src/Point3DAlg/Point3DAlg_CloudOps.cpp","src/ShapelyAlg/CloudProcessor.h","src/ShapelyAlg/CloudProcessor.cpp"], "includes": ["src","src/ShapelyAlg"]}
+// }
+// @comui-node-end
+extern "C" POINT3DALG_EXPORT int Point3DAlg_ComuiOctreeChangeDetection(const AlgoCInput* in, AlgoCOutput* out) {
+    memset(out, 0, sizeof(*out));
+    if (in->cloudCount < 2 || !in->clouds) { out->error = "需要两片输入点云（基准/对比）"; return 1; }
+    const AlgoCCloud* sbase = &in->clouds[0];
+    const AlgoCCloud* scmp = &in->clouds[1];
+    if (scmp->count <= 0 || !scmp->xyz) { out->error = "对比点云为空"; return 2; }
+
+    double res = 1.0;
+    if (const AlgoCParam* p = FindParam(in, 0, 0)) res = p->d;
+    if (!(res > 0.0)) { out->error = "min_resolution 须 > 0（体素分辨率，决定变化判定粒度）"; return 3; }
+
+    Point3DAlg_PointCloud pbase = CloudViewOf(sbase);
+    Point3DAlg_PointCloud pcmp = CloudViewOf(scmp);
+    int* idxs = NULL;
+    float* dists = NULL;
+    int count = 0;
+    const int rc = Point3DAlg_OctreeChangeDetection(&pbase, &pcmp, res, &idxs, &dists, &count);
+    if (rc != 0)  { out->error = "变化检测失败（内存不足或内部异常）"; return 2; }
+
+    static char msg[900];
+    int pos = snprintf(msg, sizeof(msg), "octree_change res=%.4g base=%d cmp=%d new=%d ",
+                       res, sbase->count, scmp->count, count);
+    for (int i = 0; i < count && i < 30 && pos < (int)sizeof(msg) - 32; ++i)
+        pos += snprintf(msg + pos, sizeof(msg) - (size_t)pos, "%s%d",
+                        i ? " " : "", idxs[i]);
+    Point3DAlg_FreeSearchResult(idxs, dists);   // 库 malloc，配对回收（NULL 安全）
+    out->error = msg;
+    return 0;
+}
+#endif   // POINT3DALG_HAS_PCL（OctreeChangeDetection）
 
 // ---------------- 算子入口：厚度图（node.json: alg.point3d.thickness_map） ----------------
 // Point3DAlg_ThicknessMap（api.h §9.13 heightmap 组）：同一工件上/下表面两点云

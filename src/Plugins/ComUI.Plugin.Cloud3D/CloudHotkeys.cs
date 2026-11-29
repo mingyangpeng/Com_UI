@@ -78,7 +78,7 @@ public static class CloudHotkeys
         (CloudAction.Export, "Ctrl+E", "导出点云"),
         (CloudAction.OperatorMenu, "Q", "算子工具菜单"),
         (CloudAction.CopyMeasurements, "Ctrl+Shift+C", "复制量测清单"),
-        (CloudAction.Undo, "Ctrl+Z", "撤销（删除/变换/合并等）"),
+        (CloudAction.Undo, "Ctrl+Z", "撤销（删除/新建实体/变换）"),
         (CloudAction.Redo, "Ctrl+Y", "重做（撤销的反向）"),
         (CloudAction.Help, "?", "显示/关闭本快捷键帮助"),
     };

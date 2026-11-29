@@ -2,7 +2,7 @@ namespace ComUI.Plugin.Cloud3D;
 
 /// <summary>
 /// 点对刚体配准（Horn 四元数法，纯函数可测试）：给定对应点对（移动点/参考点，世界坐标），
-/// 求最优刚体变换 M（v' = M·v，行主序 4×4 末列平移——与 CloudData.Xform 同契约）与 RMS。
+/// 求最优刚体变换 M（v' = M·v，行主序 4×4 末列平移——与 EntityView.Transform 同契约）与 RMS。
 /// 交互流程：用户在两片点云上交替拾取 ≥3 对对应点 → 本函数求粗配准 → 衔接「手动配准(ICP)」算子精配。
 /// </summary>
 public static class CloudRegist

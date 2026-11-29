@@ -10,6 +10,10 @@ extern "C" {
 /* =====================================================================
  * Point3DAlg C API（1.1.0 起）
  *
+ * 术语：本头文件历史称 3N 交错 float 布局为 "SoA"；严格术语应为 AoS
+ *   （Array of Structures，一条记录存一个点的 x,y,z）。下文 "SoA" 仅作
+ *   历史别名，一律指该交错布局，与文档 "交错 xyz（AoS）" 同义。
+ *
  * 版本历史：
  *   1.0.0  ReadSickCloud / FreeBuffer（一步式 SICK 读取）
  *          （LoadSickConfig / SaveCloud / SaveDepth / SaveDepthView /
@@ -30,6 +34,67 @@ extern "C" {
  *          FilterCloud method 10 = approxVoxel 近似体素降采样
  *          （params [0]=leaf>0，底层 CloudProcessor::filterApproxVoxelGrid，
  *          PCL ApproximateVoxelGrid 大点云快速版）
+ *   1.4.0  拟合族补全（无新导出，既有签名扩展取值域）：
+ *          FitModel method 6 = torus 圆环面拟合（out_coeffs 8 值
+ *          [cx,cy,cz, dx,dy,dz, R, r]，底层 CloudProcessor::fitTorus——
+ *          PCL 1.9 无 SACMODEL_TORUS，全自研：分布初值多候选 → LM
+ *          数值雅可比精化，残差为点到环面面的精确距离；fit 0=RANSAC/
+ *          1=MSAC 走随机采样+内点评分稳健层，fit 2=LMS 走确定性多候选
+ *          LM 中值择优，三种 fit 均支持；剔除非有限点后 <8 点 → -2）
+ *   1.5.0  GD&T 几何公差组（§9.10a，5 新导出——底层算子均为基础库
+ *          既有实现，本版本只补 C 边界）：MeasureCircleRoundness 圆度 /
+ *          MeasureCylinderForm 圆柱度 / MeasurePositionDeviation 位置度
+ *          偏差表 / PlaneResiduals 平面有符号残差数组 /
+ *          MeasurePointToMeshSignedDistance 点到闭合网格带符号距离
+ *          （Mesh 面积/体积/无符号逐点距离已由 MeshOp op 3/4/5 覆盖，
+ *          不重复）
+ *   1.6.0  聚类/分割扩展（无新导出，既有签名扩展取值域）：
+ *          SegmentCloud method 5 = conditionalEuclidean 条件欧氏聚类
+ *          （params [tolerance,min,max,height_diff]；高度差约束连通，
+ *          底层 CloudProcessor::segmentConditionalEuclidean——PCL 1.9
+ *          条件函数是函数指针无法捕获参数，KdTree+并查集手工实现）；
+ *          method 6 = groundPlane 地面分割（params [window,slope,
+ *          initial,max,cell]，底层 PCL ProgressiveMorphologicalFilter，
+ *          本层组合管线直调）；method 7 = minCut 图割前景分割（params
+ *          [sigma,weight,radius, 种子点 xyz...]，底层 PCL
+ *          MinCutSegmentation extract，本层组合管线直调）。
+ *          regionGrowingRGB（需 rgb 容器扩展）与 supervoxel（标签载荷
+ *          需 ABI v2）暂缓，见待开发清单。
+ *   1.7.0  滤波/拟合扩展 II（无新导出，既有签名扩展取值域）：
+ *          FilterCloud method 11 = conditionalRemoval 复合条件去除
+ *          （params [op,x_min,x_max,y_min,y_max,z_min,z_max]——op 0=AND
+ *          三轴全满足才保留/1=OR 任一轴满足即保留，逐轴闭区间，±INFINITY
+ *          = 该侧无界，非有限点恒剔除，底层 PCL ConditionalRemoval 组合
+ *          管线直调）；method 12 = medianFilter 中值滤波（params [window]，
+ *          PCL MedianFilter——1.9 硬性要求有序点云，本层按"1 列 × N 行"
+ *          伪有序化呈递，窗口沿输入点序滑动、仅平滑 z）；method 13 =
+ *          gridMinimum 格网最低点（params [cell]，PCL GridMinimum，每
+ *          XY 格保留 z 最低点——地面提取）。
+ *          FitModel method 7 = parallelPlane 平行平面（out_coeffs 4 值
+ *          [a,b,c,d]，PCL SACMODEL_PARALLEL_PLANE——轴固定 +Z：法向 ⊥ Z
+ *          的竖直平面/墙面，eps 固定 5°，任意轴待后续扩展）；method 8 =
+ *          perpendicularPlane 垂直平面（[a,b,c,d]，SACMODEL_PERPENDICULAR_
+ *          PLANE——法向 ∥ Z 的水平面/台面）。两者 PCL SACSegmentation
+ *          组合管线直调（本层实现，不经 CloudProcessor fit*），三种 fit
+ *          均支持；method 9 = stick 线段（out_coeffs 6 值 [px,py,pz,
+ *          dx,dy,dz]，SACMODEL_STICK 有限长线段，布局同 line3D）——仅
+ *          RANSAC（fit 1/2 回退，PCL 1.9.1 stick 距离口径缺陷，见 9.7
+ *          支持度表），RANSAC 直调 + 内点 PCA 精化 + 本层点到线重选内点。
+ *   1.8.0  八叉树/体素空间检索组（§9.9 扩展，3 新导出——复用既有
+ *          索引/距离输出通道与 FreeSearchResult）：OctreeVoxelSearch
+ *          体素检索（查询点所在体素内全部点，底层
+ *          CloudProcessor::treeOctreeVoxelSearch）/ OctreeBoxSearch 盒
+ *          检索（轴对齐盒内全部点，底层新增 treeOctreeBoxSearch）/
+ *          OctreeChangeDetection 双云变化检测（相对基准云新占体素的点，
+ *          底层 treeOctreeChangeDetection）。八叉树 KNN/半径与 KdTree
+ *          版结果全同，不重复封装。
+ *          FitModel method 10 = ellipsoid 椭球拟合（来源 批次 D 5.4：椭球
+ *          拟合（自研）——PCL 1.9 无椭球模型：out_coeffs 12 值 [cx,cy,cz,
+ *          a,b,c, rx,ry,rz, 保留×3]，半轴与主轴方向一一对应、不保证排序
+ *          （特征分解自然顺序，本实现降序 a>=b>=c），rx,ry,rz = 把 +Z 轴
+ *          转到第一半轴方向的 Rodrigues 旋转向量（右手系；仅 RANSAC，fit
+ *          1/2 回退，参数被忽略）；最小样本 9 点，剔除非有限点后 <9 → -2；
+ *          内点判定为 Sampson 一阶近似口径，见 9.7 支持度表）。
  *
  * 错误码全局约定（§8.3）：
  *   点云计算族（LoadCloud/SaveCloudEx/Filter/Extract/Transform 等）：
@@ -71,7 +136,7 @@ POINT3DALG_EXPORT void Point3DAlg_FreeBuffer(void* p);
  * 版本与生命周期（1.1.0 新增，对齐 Image2DAlg）
  * ===================================================================== */
 
-/* 返回 DLL 版本字符串（静态存储，调用方不得释放）。当前 "1.2.0"。 */
+/* 返回 DLL 版本字符串（静态存储，调用方不得释放）。当前 "1.8.0"。 */
 POINT3DALG_EXPORT const char* Point3DAlg_GetVersion(void);
 
 /* 初始化（占位实现：当前模块无全局状态，恒返回 0；为宿主统一生命周期而设）。
@@ -139,23 +204,29 @@ POINT3DALG_EXPORT int Point3DAlg_SaveCloudEx(const char* path, int type,
                                              int binary /*0=ASCII 1=二进制（仅 PLY 生效）*/);
 
 /* =====================================================================
- * 点云滤波与降采样（1.1.0 新增；封装 CloudProcessor::filter*，点型 PointXYZ）
+ * 点云滤波与降采样（1.1.0 新增；封装 CloudProcessor::filter*，点型 PointXYZ；
+ * method 11/12/13 为 1.7.0 新增，PCL 组合管线直调不经 CloudProcessor——
+ * ConditionalRemoval/MedianFilter/GridMinimum 无底层包装，见逐 method 注）
  * method 与 params 布局表（params 为 double 数组，param_count = 有效个数；
- * param_count 少于"必填"数或超出"必填+可选"数 → -3）：
+ * param_count 少于"必填"数或超出"必填+可选"数 → -3；可选参数靠把数组
+ * 加长到对应索引传入真实值，不传（数组更短）用默认值，不用 0/NaN 占位）：
  *   method  语义                params 布局
  *   0  voxel 体素质心降采样    [0]=leaf_size 体素边长（三轴同值，>0）
- *                              [1]=min_points_per_voxel 可选（默认 0=不过滤）
- *                              必填 1 个，最多 2 个
- *   1  random 随机采样         [0]=sample_size 目标点数（>=点数时返回副本）
- *                              [1]=seed 可选（随机种子，默认 0）
- *                              必填 1 个，最多 2 个
+ *                              [1]=min_points_per_voxel 可选（>=0，默认
+ *                              0=不过滤；<0 → -3）
+ *                              param_count ∈ [1,2]
+ *   1  random 随机采样         [0]=sample_size 目标点数（>0；>=点数时返回
+ *                              副本）
+ *                              [1]=seed 可选（随机种子，>=0，默认 0）
+ *                              param_count ∈ [1,2]
  *   2  uniform 等间隔采样      [0]=every_k 每 k 点保留 1 个（>0）  必填 1 个
- *   3  farthest 最远点采样     [0]=num_samples 目标点数
- *                              [1]=start_index 可选（首采样点索引，默认 0）
- *                              必填 1 个，最多 2 个
+ *   3  farthest 最远点采样     [0]=num_samples 目标点数（>0）
+ *                              [1]=start_index 可选（首采样点索引，>=0，
+ *                              默认 0）
+ *                              param_count ∈ [1,2]
  *   4  removeNonFinite         无参数（剔除 NaN/Inf 点）          必填 0 个
  *   5  removeDuplicates        [0]=tolerance 可选（去重容差，默认 0=坐标完全相等）
- *                              必填 0 个，最多 1 个
+ *                              param_count ∈ [0,1]
  *   6  passThrough 直通滤波    [0]=field 字段号（0=x 1=y 2=z）
  *                              [1]=limit_min 下限  [2]=limit_max 上限
  *                              （保留 [min,max] 闭区间；min>max → -3）
@@ -172,6 +243,34 @@ POINT3DALG_EXPORT int Point3DAlg_SaveCloudEx(const char* path, int type,
  *   10 approxVoxel  近似体素降采样（1.3.0 新增；PCL ApproximateVoxelGrid，
  *                              大点云快速，格点质心与 method 0 可有微小偏差）
  *                              [0]=leaf 体素边长（>0）            必填 1 个
+ *                              （param_count 仅做下限校验：<1 → -3；>1 不
+ *                              拦截、多余忽略——实现较"超出即 -3"总则宽松，
+ *                              漂移登记见交付报告）
+ *   11 conditionalRemoval  [0]=op 复合方式（0=AND 三轴全满足才保留，
+ *      复合条件去除        1=OR 任一轴满足即保留；其余 → -3）
+ *      （1.7.0 新增）      [1..6]=x_min,x_max,y_min,y_max,z_min,z_max
+ *                              逐轴闭区间保留条件。±INFINITY = 该侧无界：
+ *                              min 侧仅接受有限值或 -INFINITY、max 侧仅
+ *                              接受有限值或 +INFINITY（NaN/方向错误的
+ *                              INFINITY → -3）；每轴有限值时 min>max → -3。
+ *                              非有限点（NaN/Inf）恒剔除。闭区间实现：PCL 比较
+ *                              子（GT/LT）为严格大于/小于，以 ε=1e-6 补偿
+ *                              （min 侧 GT(min−ε)、max 侧 LT(max+ε)——
+ *                              恰好等于 min/max 的点保留，min/max 界外
+ *                              ε 内的边缘带也保留）
+ *                              必填 7 个
+ *   12 medianFilter 中值滤波 [0]=window 窗口（>=3，奇数；偶数自动 +1，
+ *      （1.7.0 新增）      <3 → -3）                            必填 1 个
+ *                              PCL MedianFilter——1.9 硬性要求有序点云
+ *                              （无序输入报错空出），本层按"1 列 × N 行"
+ *                              伪有序化呈递：窗口沿输入点序滑动、仅平滑
+ *                              z（x/y 保持不变）；非有限中心点原样保留，
+ *                              非有限邻点不参与取中值。椒盐噪声/平滑
+ *   13 gridMinimum 格网最低点 [0]=cell 格网边长（>0，<=0 → -3）
+ *      （1.7.0 新增）      必填 1 个
+ *                              PCL GridMinimum——XY 平面分格，每格保留
+ *                              z 最低点（地面提取/粗下采样）；非有限点由
+ *                              PCL 按 is_dense=false 自行剔除
  *
  * 与既有 ComuiVoxel（ComUI 适配层内联体素）的关系：本接口 method=0 是 PCL
  * VoxelGrid 版（CloudProcessor::filterVoxelGrid，体素内质心），ComuiVoxel 是
@@ -184,7 +283,7 @@ POINT3DALG_EXPORT int Point3DAlg_SaveCloudEx(const char* path, int type,
  *   0 成功；
  *   -1 in/out 为 NULL、in->xyz 为 NULL、in->count<=0；
  *   -2 method 越界之外的空结果（滤波后 0 点，如全部被剔除）；
- *   -3 method 不是 0~10、param_count 与布局表不符、参数值非法（见上表逐项）；
+ *   -3 method 不是 0~13、param_count 与布局表不符、参数值非法（见上表逐项）；
  *   -4 内存分配失败；
  *   -99 PCL 异常。 */
 POINT3DALG_EXPORT int Point3DAlg_FilterCloud(const Point3DAlg_PointCloud* in, int method,
@@ -206,8 +305,9 @@ POINT3DALG_EXPORT int Point3DAlg_FilterCloud(const Point3DAlg_PointCloud* in, in
  *                              params[3..5]=extents xyz（三主轴半长，>0）
  *                              params[6..14]=rotation 3x3 行主序（第 d 行 =
  *                              第 d 主轴方向，与 CloudProcessor OBB3d 一致）
- *                              params[15]=invert 可选（1=保留盒外点，默认 0）
- *                              必填 15 个，最多 16 个
+ *                              params[15]=invert 可选（非 0=保留盒外点，
+ *                              默认 0）
+ *                              param_count ∈ [15,16]
  *   4  cropPolygonROI 多边形裁剪 params=顶点 XY 对 [x0,y0,x1,y1,...]（XY 投影
  *                              + 射线法；顶点数 >=3，param_count=2×顶点数）；
  *                              无 indices
@@ -263,7 +363,12 @@ POINT3DALG_EXPORT int Point3DAlg_TransformCloud(const Point3DAlg_PointCloud* in,
  * P1 批次（1.2.0 新增）：拟合 / 分割 / 空间索引 / 通用度量
  * ---------------------------------------------------------------------
  * 全部封装 ShapelyAlg::CloudProcessor（点型固定 pcl::PointXYZ），本层只做
- * 容器转换与参数/错误码翻译。错误码为点云计算族口径（见文件头全局约定），
+ * 容器转换与参数/错误码翻译（例外：FitModel method 7/8/9 为 1.7.0 新增，
+ * 本层手写确定性搜索不经 CloudProcessor——1.7.0 缺陷修复：原 PCL SAC
+ * 直调路径在共线采样/纯线段云上产出退化/垃圾模型，整体重写，见 9.7 支持
+ * 度表；FitModel method 10 = ellipsoid 为 1.8.0 新增，同为不经
+ * CloudProcessor 的本层实现——全自研手写 RANSAC）。错误码
+ * 为点云计算族口径（见文件头全局约定），
  * 各接口注释写明本接口细化语义；依赖守卫同 1.1.0（无 PCL 不导出）。
  * 输出数组内存约定：一级指针输出缓冲（out_coeffs/out_values）由调用方
  * 预分配（capacity 不足 → -3 并经 out_*_count 回填所需长度，两段式调用）；
@@ -273,13 +378,15 @@ POINT3DALG_EXPORT int Point3DAlg_TransformCloud(const Point3DAlg_PointCloud* in,
 
 /* ---------------------------------------------------------------------
  * 9.7 通用几何拟合（fit 组）
- * method：0=plane 1=sphere 2=cylinder 3=circle3D 4=cone
+ * method：0=plane 1=sphere 2=cylinder 3=circle3D 4=cone 5=line3D 6=torus
+ *         7=parallelPlane 8=perpendicularPlane 9=stick（7~9 为 1.7.0 新增）
+ *         10=ellipsoid（1.8.0 新增）
  * fit   ：0=RANSAC 1=MSAC 2=LMS(LMEDS)
  *         （映射 shapely::FitMethod RANSAC/LMEDS/MSAC——注意与底层枚举
  *          顺序不同，本接口以 0=RANSAC/1=MSAC/2=LMS 为准）
  *
  * out_coeffs 布局（权威口径，对齐 CloudProcessor fitPlane/fitSphere/
- * fitCylinder/fitCircle3D/fitCone 的输出注释；§13 输出字典欠账在此结清）：
+ * fitCylinder/fitCircle3D/fitCone/fitTorus 的输出注释；§13 输出字典欠账在此结清）：
  *   method  模型       out_coeffs 布局（double，长度 = *out_coeff_count）
  *   0  plane    4  [a,b,c,d]  平面 ax+by+cz+d=0，|n|=1
  *   1  sphere   4  [cx,cy,cz,r]  球心 + 半径
@@ -292,10 +399,67 @@ POINT3DALG_EXPORT int Point3DAlg_TransformCloud(const Point3DAlg_PointCloud* in,
  *              + 半开角（弧度，0~π/2）
  *   5  line3D  6  [px,py,pz, dx,dy,dz]  线上一点 + 单位方向（1.3.0 新增，
  *              PCL SACMODEL_LINE；三种 fit 均支持）
+ *   6  torus    8  [cx,cy,cz, dx,dy,dz, R, r]  环面中心 + 单位轴方向
+ *              （符号不定：â 与 −â 同一环面）+ 主半径 R（管心圆）+
+ *              管半径 r（1.4.0 新增，底层 CloudProcessor::fitTorus 全自研——
+ *              PCL 1.9 无 SACMODEL_TORUS；残差为点到环面面的精确距离，
+ *              不需要法线；三种 fit 均支持）
+ *   7  parallelPlane 4  [a,b,c,d]  平面 ax+by+cz+d=0（1.7.0 新增；
+ *              PCL SACMODEL_PARALLEL_PLANE——轴固定 +Z（1.7.0 简化契约，
+ *              任意轴待后续扩展）：找法向 ⊥ Z 的竖直平面（墙面/立面），
+ *              eps 固定 5°）
+ *   8  perpendicularPlane 4  [a,b,c,d]（1.7.0 新增；PCL
+ *              SACMODEL_PERPENDICULAR_PLANE——轴固定 +Z、eps 5°：找法向
+ *              ∥ Z 的水平面（台面/端面））
+ *   9  stick    6  [px,py,pz, dx,dy,dz]  线上一点 + 单位方向（1.7.0 新增，
+ *              PCL SACMODEL_STICK 有限长线段；布局同 line3D——PCL 系数
+ *              第 7 值 line_width 本接口不输出；内点 <3 → -2 退化）
+ *   10 ellipsoid 12 [cx,cy,cz, a,b,c, rx,ry,rz, 保留×3]（1.8.0 新增，全
+ *              自研——PCL 1.9 无椭球模型）：[0..2]=椭球中心；[3..5]=三条
+ *              半轴 a/b/c——不保证排序（特征分解自然顺序，本实现为降序
+ *              a>=b>=c），与 [6..8] 的主轴方向一一对应；[6..8]=rx,ry,rz
+ *              Rodrigues 旋转向量（右手系，把 +Z 轴转到第一半轴 a 的
+ *              方向；半轴方向为无向直线、特征向量符号任意 → 同一椭球的
+ *              rvec 不唯一）；[9..11]=保留位恒 0（缓冲按 12 值分配）
  * 模型支持度（PCL 1.9 限制，底层自动回退，不报错）：
- *   plane/line3D 三种 fit 均支持；sphere 支持 RANSAC/LMEDS（MSAC 回退 RANSAC）；
- *   cylinder/cone 仅 RANSAC（fit 参数被忽略）；circle3D 的 fit/threshold
- *   复用其内部平面拟合口径。
+ *   plane/line3D/torus 三种 fit 均支持（torus 的 fit 0/1 = 采样稳健层：
+ *   RANSAC 内点计数最大 / MSAC 截断平方残差最小，fit 2 = 确定性多候选 LM
+ *   残差中值择优——高外点比例建议 0/1）；sphere 支持 RANSAC/LMEDS
+ *   （MSAC 回退 RANSAC）；cylinder/cone 仅 RANSAC（fit 参数被忽略）；
+ *   circle3D 的 fit/threshold 复用其内部平面拟合口径。
+ *   1.7.0 新增支持度表（method 7/8/9，本层手写确定性搜索——1.7.0 缺陷修复
+ *   后原 PCL SAC 直调路径整体弃用，实现见 Point3DAlg_CloudOps.cpp
+ *   FitPlaneConstrained / FitStickRansac——轴固定 +Z、eps 固定 5°）：
+ *     parallelPlane（7） / perpendicularPlane（8）：三种 fit 均支持——手写
+ *     约束搜索对三 fit 统一内点计数评分（精确数据下三者同解，fit 取值不
+ *     影响结果）：固定种子随机采样 3 点组 min(2000, C(n,3)) 次 → 法向叉积
+ *     归一（|n|<1e-6 即共线/重合直接跳过——零法向退化候选被天然拒绝，不
+ *     复现 PCL 退化路径）→ 轴约束校验（|n·axis| <= sin(5°) 为 PARALLEL /
+ *     >= cos(5°) 为 PERPENDICULAR，弧度角口径同原 setEpsAngle）→ 最优候选
+ *     内点 PCA 精化（质心 + 协方差最小特征向量）；精化后法向越出 5° 容差
+ *     （极端倾斜内点集）→ -2。
+ *     stick（9）：仅 RANSAC（fit 1/2 回退，参数被忽略）——弃用 PCL 直调的
+ *     原因（头文件实测）：PCL 1.9.1 SampleConsensusModelStick 系数口径缺陷
+ *     （getDistancesToModel 把 [3..5] 当"自原点方向"、countWithinDistance/
+ *     selectWithinDistance 按"两点差向"解析，MSAC/LMEDS 评分基于前者不可
+ *     信），且 isSampleGood 要求两采样点三坐标全不等——纯线段点云没有任何
+ *     合法样本对，只能产出"线点×远点"垃圾段。本层实现（函数名保留 RANSAC
+ *     字样仅为注释引用兼容，已非随机共识）：点对候选搜索（n<=400 穷举
+ *     C(n,2)，否则固定种子随机 40000 对）→ 内点（>=3）PCA 精化（质心 +
+ *     主特征向量）→ 按精化线以点到线正交距离重选内点；距离口径为点到
+ *     直线距离（端点截断不参与）；内点 <3 或方向退化 → -2。
+ *   1.8.0 新增支持度表（method 10，全自研，实现见 Point3DAlg_CloudOps.cpp
+ *   FitEllipsoidRansac——PCL 1.9 无椭球模型）：
+ *     ellipsoid（10）：仅 RANSAC（fit 1/2 回退 RANSAC，参数被忽略）。
+ *     两阶段自研：固定种子随机采样 9 点最小样本 min(2000, C(n,9)) 组 →
+ *     每组解一般二次方程 10 系数齐次线性系统（Eigen JacobiSVD 零空间；
+ *     第二小奇异值比率塌陷 = 9 点共面/共线/重复 → 解不唯一 → 跳过）→
+ *     二次矩阵特征分解非正定（圆柱/抛物面/双曲面/平面等）→ 跳过 →
+ *     Sampson 一阶近似内点计数取最优 → 内点代数最小二乘精化两轮（每轮
+ *     退化则沿用上一轮）。点到椭球面的精确距离需解四次方程，**内点判定
+ *     为 Sampson 一阶近似口径**（delta ≈ |F|/||∇F||，F 为二次型值、
+ *     ∇F = 2(Aq+p)，threshold 与坐标同单位、近似几何距离口径）；半轴
+ *     任一 <= 0 或非有限、最优候选仍退化 → -2。
  *
  * distance_threshold：局内点判定距离阈值（与坐标同单位，>0）。
  * out_coeffs / coeffs_capacity：调用方预分配 double 缓冲与容量。
@@ -304,14 +468,16 @@ POINT3DALG_EXPORT int Point3DAlg_TransformCloud(const Point3DAlg_PointCloud* in,
  *   不需要内点（out_inlier_count 仍回填）。
  * out_inlier_count：必填（NULL → -1）；成功 = 内点数（out_inliers 数组长
  *   度——系数个数无需另查，由 method 唯一确定：plane/sphere=4、line3D=6、
- *   其余=7）；
+ *   torus=8、parallel/perpendicular=4、stick=6、ellipsoid=12、其余=7）；
  *   -3 时回填所需系数长度（两段式：先 capacity=0 查长度，再分配重调）。
  * 错误码（本接口口径）：
  *   0 成功；
  *   -1 in/out_inlier_count 为 NULL、in->xyz 为 NULL、in->count<=0；
- *   -2 拟合失败/无局内点/退化（点数不足、投影点共线、圆锥不收敛等）；
- *   -3 method/fit 不是 0~5、distance_threshold<=0、coeffs_capacity 不足
- *      （*out_inlier_count = 所需系数长度，两段式回填）；
+ *   -2 拟合失败/无局内点/退化（点数不足、投影点共线、圆锥不收敛、
+ *      环面剔除非有限点后 <8 点或精化后内点 <8、stick 内点 <3 或方向
+ *      退化、椭球剔除非有限点后 <9 点/无正定候选/精化后仍退化等）；
+ *   -3 method/fit 不是 0~10、distance_threshold<=0、out_coeffs 为 NULL 或
+ *      coeffs_capacity 不足（*out_inlier_count = 所需系数长度，两段式回填）；
  *   -4 内存分配失败（出参全部保持 NULL/0，不承载任何有效数据）；
  *   -99 PCL 异常。 */
 POINT3DALG_EXPORT int Point3DAlg_FitModel(const Point3DAlg_PointCloud* in, int method, int fit,
@@ -338,6 +504,20 @@ POINT3DALG_EXPORT int Point3DAlg_FitModel(const Point3DAlg_PointCloud* in, int m
  *   4  planesMulti 多平面迭代  [0]=distance_threshold（>0）
  *                              [1]=max_planes（>=1） [2]=min_inliers（>=3）
  *                              必填 3 个
+ *   5  conditionalEuclidean   [0]=cluster_tolerance（>0）
+ *      条件欧氏聚类（高度差  [1]=min_size（>=1） [2]=max_size（>=min）
+ *      约束，1.6.0 新增）    [3]=max_height_diff 相邻连通点最大高度差（>0）
+ *                              必填 4 个（邻点对同时满足欧氏距离与高度差
+ *                              才连通——台阶/叠层工件按高度分层）
+ *   6  groundPlane 地面分割   [0]=max_window_size（>=1，窗口上限）
+ *      （PMF 渐进形态学，    [1]=slope 坡度（>0）
+ *      1.6.0 新增）          [2]=initial_distance（>0） [3]=max_distance（>0）
+ *                              [4]=cell_size（>0）
+ *                              必填 5 个
+ *   7  minCut 图割前景分割   [0]=sigma（>0） [1]=source_weight（>0）
+ *      （1.6.0 新增）        [2]=radius 图构建邻域半径（>0，PCL setRadius）
+ *                              [3..5]=前景种子点 xyz
+ *                              必填 6 个（另可追加更多种子：6+3K，K>=0）
  *
  * out_segments 语义（库 malloc 数组 + 每段 xyz，全部用 FreeClouds 释放）：
  *   0 → 恒 2 段：[0]=主平面局内点（恒非空），[1]=其余点——**允许为空段
@@ -349,14 +529,21 @@ POINT3DALG_EXPORT int Point3DAlg_FitModel(const Point3DAlg_PointCloud* in, int m
  *       回原始坐标）
  *   3 → 每区域一段（点数降序；法线由本接口内部按 k_neighbors KNN 估计）
  *   4 → 每平面局内点一段（按检出顺序 = 点数降序趋势）
+ *   5 → 每簇一段（点数降序；高度差条件连通，见上表）
+ *   6 → 恒 2 段：[0]=地面点（PMF 局内），[1]=非地面点——[1] 允许为空段
+ *       （全部点被判为地面时）；地面段为空（全部点被判非地面）→ -2，
+ *       不输出空地面段（实现口径，与 method 0 的 [1] 空段契约不同）
+ *   7 → 前景段 1 段（minCut 图割 object 簇——PCL 口径 clusters[1]；多种子
+ *       仍归同一前景簇；背景不输出）
  * out_segments/out_segment_count 必填（NULL → -1）；无有效段 → -2（
  *   out_segments 置 NULL、*out_segment_count=0）。
  * 错误码（本接口口径）：
  *   0 成功；
  *   -1 in/out_segments/out_segment_count 为 NULL、in->xyz 为 NULL、
  *      in->count<=0；
- *   -2 无有效结果（分割 0 段，如 DBSCAN 全噪声、平面拟合失败）；
- *   -3 method 不是 0~4、param_count 与布局表不符、参数值非法（见上表）；
+ *   -2 无有效结果（分割 0 段，如 DBSCAN 全噪声、平面拟合失败、minCut
+ *      图割 0 前景点）；
+ *   -3 method 不是 0~7、param_count 与布局表不符、参数值非法（见上表）；
  *   -4 内存分配失败；
  *   -99 PCL 异常。 */
 POINT3DALG_EXPORT int Point3DAlg_SegmentCloud(const Point3DAlg_PointCloud* in, int method,
@@ -371,18 +558,25 @@ POINT3DALG_EXPORT int Point3DAlg_SegmentCloud(const Point3DAlg_PointCloud* in, i
 POINT3DALG_EXPORT void Point3DAlg_FreeClouds(Point3DAlg_PointCloud* segments, int count);
 
 /* ---------------------------------------------------------------------
- * 9.9 空间索引与近邻搜索（tree 组）
- * query：查询点 [x,y,z]（double，本层转 float 进 KdTree）。
+ * 9.9 空间索引与近邻搜索（tree 组，KdTree + Octree/体素）
+ * query：查询点 [x,y,z]（double，本层转 float 进树索引）。
  * out_indices/out_dists：均为库 malloc，用 Point3DAlg_FreeSearchResult 释放
  *   （一次调用同时收两个缓冲，避免二次释放歧义——不复用 FreeBuffer，§9.9
- *   先例）；两者可传 NULL 表示不需要（count 仍回填）。
- * out_dists 布局：与 out_indices 一一对应的**欧氏距离**（底层 KdTree 返回
- *   平方距离，本层开方——注意不是 PCL 原始口径），按距离升序。
- * 错误码（两接口相同口径）：
- *   0 成功（含 0 命中：半径内无点 → 0 成功 + *out_count=0）；
- *   -1 in/out_count 为 NULL、in->xyz 为 NULL、in->count<=0；
+ *   先例）；两者可传 NULL 表示不需要（count 仍回填）。本组全部六接口共用
+ *   本通道与 FreeSearchResult。
+ * out_dists 布局：与 out_indices 一一对应的**欧氏距离**（KdTree 底层返回
+ *   平方距离，本层开方——注意不是 PCL 原始口径），按距离升序；距离参照
+ *   点见各接口声明（OctreeChangeDetection 无距离语义，恒填 0）。
+ * 错误码（六接口相同口径）：
+ *   0 成功（含 0 命中：邻域/体素/盒内无点或变化检测 0 新增 → 0 成功 +
+ *     *out_count=0）；
+ *   -1 in（OctreeChangeDetection 为 in_base/in_cmp）/out_count 为 NULL、
+ *      xyz 为 NULL、count<=0（ChangeDetection 的 in_base 空云例外——
+ *      "无历史基准，全部新增"合法，见其声明）；
  *   -2 不使用（无空结果语义——0 命中属正常成功）；
- *   -3 KnnSearch：k<=0；RadiusSearch：radius<=0；
+ *   -3 KnnSearch：k<=0；RadiusSearch：radius<=0；OctreeVoxelSearch：
+ *      resolution<=0；OctreeBoxSearch：box 逐维 min>=max；
+ *      OctreeChangeDetection：min_resolution<=0；
  *   -4 内存分配失败；
  *   -99 PCL 异常。 */
 POINT3DALG_EXPORT int Point3DAlg_KnnSearch(const Point3DAlg_PointCloud* in,
@@ -392,8 +586,39 @@ POINT3DALG_EXPORT int Point3DAlg_RadiusSearch(const Point3DAlg_PointCloud* in,
                                               const double query[3], double radius,
                                               int** out_indices, float** out_dists, int* out_count);
 
-/* 释放 KnnSearch/RadiusSearch 的输出（NULL 安全）：free indices + free dists。
- * 只用于本库分配的缓冲。 */
+/* Octree 体素检索（1.8.0）：查询点 query 所在体素（边长 resolution，与点云
+ * 同单位）内的全部点索引。底层 CloudProcessor::treeOctreeVoxelSearch
+ * （PCL OctreePointCloudSearch::voxelSearch，体素归属按 floor 划分）。
+ * out_dists：各命中点到 query 的欧氏距离（本层计算），升序。
+ * resolution<=0 → -3（octree 非法分辨率会内部挂死，入口即拒）。 */
+POINT3DALG_EXPORT int Point3DAlg_OctreeVoxelSearch(const Point3DAlg_PointCloud* in,
+                                                   const double query[3], double resolution,
+                                                   int** out_indices, float** out_dists, int* out_count);
+
+/* Octree 盒检索（1.8.0）：轴对齐盒 [box_min, box_max]（各分量 double[3]，
+ * 与点云同单位）内全部点索引，含边界点。底层 CloudProcessor::treeOctree
+ * BoxSearch（PCL boxSearch）——KdTree 无对应查询（半径球域 ≠ 轴对齐盒）。
+ * out_dists：各命中点到盒中心的欧氏距离（本层计算），升序。
+ * box_min/box_max 任一为 NULL → -1；任一维 min >= max（含 NaN）→ -3。 */
+POINT3DALG_EXPORT int Point3DAlg_OctreeBoxSearch(const Point3DAlg_PointCloud* in,
+                                                 const double box_min[3], const double box_max[3],
+                                                 int** out_indices, float** out_dists, int* out_count);
+
+/* Octree 变化检测（1.8.0）：in_cmp 相对 in_base 新占体素（分辨率
+ * min_resolution 粒度下的体素差集）的点索引，保持 PCL 变化检测输出序
+ * （体素遍历序，不排序）。底层 CloudProcessor::treeOctreeChangeDetection
+ * （PCL OctreePointCloudChangeDetector 双缓冲）。
+ * out_dists：无距离语义，恒填 0（占位以共用输出通道）。
+ * in_base->count==0 合法（无历史基准 → in_cmp 全部点为"新增"）；
+ * in_cmp->count<=0 → -1（无可比对象，参数无效）。min_resolution<=0 → -3。 */
+POINT3DALG_EXPORT int Point3DAlg_OctreeChangeDetection(const Point3DAlg_PointCloud* in_base,
+                                                       const Point3DAlg_PointCloud* in_cmp,
+                                                       double min_resolution,
+                                                       int** out_indices, float** out_dists,
+                                                       int* out_count);
+
+/* 释放本组（KnnSearch/RadiusSearch/Octree 三接口）的输出（NULL 安全）：
+ * free indices + free dists。只用于本库分配的缓冲。 */
 POINT3DALG_EXPORT void Point3DAlg_FreeSearchResult(int* indices, float* dists);
 
 /* ---------------------------------------------------------------------
@@ -430,8 +655,9 @@ POINT3DALG_EXPORT void Point3DAlg_FreeSearchResult(int* indices, float* dists);
  *   -1 in/out_value_count 为 NULL、方法 6/7 之外的 in 缺失（in->xyz 为
  *      NULL、in->count<=0；方法 1 需 >=3 点、3 需 >=2 点）、方法 4 的
  *      other 缺失（NULL/空）；
- *   -2 方法 7 两平面近平行（无有限交线）、方法 3 点数不足、方法 5 平面
- *      拟合失败/局内点<2；
+ *   -2 方法 7 两平面近平行（无有限交线）、方法 5 平面拟合失败/局内点<2
+ *      （方法 1/3 点数不足按 -1 报，见 -1 行——原 -2 行"方法 3 点数不足"
+ *      与实现不符，实现恒 -1，漂移已登记）；
  *   -3 method 不是 0~7、param_count 与布局表不符（方法 5 需 1 个、6/7 需
  *      8 个）、参数值非法（阈值<=0、法向零向量或含非有限分量等）、
  *      out_values 为 NULL 或 values_capacity 不足（*out_value_count = 所需
@@ -443,6 +669,78 @@ POINT3DALG_EXPORT int Point3DAlg_MeasureCloud(const Point3DAlg_PointCloud* in,
                                               int method, const double* params, int param_count,
                                               double* out_values, int values_capacity,
                                               int* out_value_count);
+
+/* ---------------------------------------------------------------------
+ * 9.10a GD&T 几何公差组（1.5.0 新增；底层 CloudProcessor::measure*
+ * 系列，算子自基础库既有实现——本组只做 C 边界封装，无新算法）。
+ * Mesh 面积/体积/无符号逐点距离已由 MeshOp op 3/4/5 覆盖，不重复；
+ * 点到网格带符号距离（第 5 项）依赖 Mesh 容器入参，声明见 §9.12a
+ * （MeshOp 之后——Point3DAlg_Mesh typedef 在 P2 段才定义）。
+ *
+ * 错误码遵循本文件全局约定（0/-1/-2/-3/-4/-99）。fit 参数映射同
+ * FitModel（0=RANSAC/1=MSAC/2=LMS）。数组出参均为库 malloc，
+ * 用 Point3DAlg_FreeBuffer 释放。 */
+
+/* 圆度（GD&T 简化口径）：3D 空间圆拟合 → 圆周局内点径向残差峰峰值。
+ * 底层 CloudProcessor::measureCircleRoundness（fitCircle3D 内嵌口径）。
+ * fit：同 FitModel 映射（circle3D 的 fit/threshold 复用其内部平面拟合
+ * 口径，与 FitModel method 3 一致）。
+ * out_values 布局（9 值）：[0]=roundness 峰峰值（与坐标同单位）
+ *   [1..3]=cx,cy,cz 圆心  [4..6]=nx,ny,nz 单位法向  [7]=r 半径
+ *   （拟合参数同 FitModel method 3 circle3D 布局）。
+ * 错误码：0 成功；-1 in/out_value_count 为 NULL、in 缺失（xyz NULL/
+ *   count<=0）；-2 拟合失败/圆周局内点<2/退化；-3 fit 越界、
+ *   distance_threshold<=0、out_values NULL 或容量不足（回填所需长度
+ *   9，两段式）；-4/-99 同全局约定。 */
+POINT3DALG_EXPORT int Point3DAlg_MeasureCircleRoundness(const Point3DAlg_PointCloud* in,
+                                                        int fit, double distance_threshold,
+                                                        double* out_values, int values_capacity,
+                                                        int* out_value_count);
+
+/* 圆柱度（GD&T 简化口径）：fitCylinder 局内点到轴距离与半径之差峰峰值。
+ * 底层 CloudProcessor::measureCylinderForm。注意：PCL 1.9 圆柱模型仅
+ * 支持 RANSAC，fit 参数被忽略（与 FitModel method 2 同限制）。
+ * out_values 布局（8 值）：[0]=form 峰峰值（与坐标同单位）
+ *   [1..3]=px,py,pz 轴上一点  [4..6]=dx,dy,dz 单位轴向  [7]=r 半径
+ *   （拟合参数同 FitModel method 2 cylinder 布局，PCL 顺序）。
+ * 错误码：0 成功；-1/-2/-3/-4/-99 同上（-2 = 拟合失败/局内点<2；
+ * -3 容量不足回填 8，两段式）。 */
+POINT3DALG_EXPORT int Point3DAlg_MeasureCylinderForm(const Point3DAlg_PointCloud* in,
+                                                     int fit, double distance_threshold,
+                                                     double* out_values, int values_capacity,
+                                                     int* out_value_count);
+
+/* 位置度（孔位偏差表）：理论孔位列表 vs 实测圆心点云，逐理论位就近贪心
+ * 配对（每实测点至多配一位，配对距离 <= match_radius）。
+ * 底层 CloudProcessor::measurePositionDeviation。
+ * measured：实测圆心点云（逐点取 XY；典型来源 = 各孔 FitModel method 3
+ *   circle3D 的圆心；非有限坐标点剔除，不参与配对）。
+ * params 布局（1+2T 个）：[0]=match_radius 配对半径（>=0；0 = 仅精确
+ *   重合）+ T 组理论孔位 [x0,y0, x1,y1, ...]（T>=1，全须有限）。
+ * out_values 布局（4T 个，两段式 capacity 不足回填 4T）：按理论位顺序
+ *   每位 4 值 [dx, dy, dist, measured_idx]——dx/dy = 实测−理论（X/Y），
+ *   dist = sqrt(dx²+dy²)，measured_idx = 实测点行号（-1 = 该理论位在
+ *   match_radius 内无实测：此时 dx/dy/dist 均为 0）。
+ * 错误码：0 成功；-1 measured/out_value_count 为 NULL、measured 缺失
+ *   （xyz NULL/count<=0）；-2 无有效实测点（全部被剔除）；-3 params
+ *   NULL、param_count != 1+2T、match_radius<0 或理论位坐标含非有限值、
+ *   out_values NULL 或容量不足（两段式回填 4T）；-4/-99 同全局约定。 */
+POINT3DALG_EXPORT int Point3DAlg_MeasurePositionDeviation(
+    const Point3DAlg_PointCloud* measured, const double* params, int param_count,
+    double* out_values, int values_capacity, int* out_value_count);
+
+/* 点云对给定平面方程的有符号残差数组（residual = n·p + d，逐点；
+ * n 不归一时内部除 |n|，残差恒为真实距离口径）。非有限点输出 NaN。
+ * 底层 CloudProcessor::planeResiduals。
+ * params 布局（4 个）：[a,b,c,d] 平面方程（法向零向量或含非有限分量 → -3）。
+ * out_residuals：库 malloc float 数组（长度 = in->count，与输入逐行对齐），
+ *   用 Point3DAlg_FreeBuffer 释放。
+ * 错误码：0 成功；-1 in/out_residuals/out_residual_count 为 NULL、in
+ *   缺失；-2 底层残差计算失败（防御路径，正常输入不触发）；-3 params
+ *   不是 4 个或法向非法；-4/-99 同全局约定。 */
+POINT3DALG_EXPORT int Point3DAlg_PlaneResiduals(const Point3DAlg_PointCloud* in,
+                                                const double* params, int param_count,
+                                                float** out_residuals, int* out_residual_count);
 
 /* =====================================================================
  * P2 批次（1.2.0 新增）：特征 / 关键点 / 表面重建 / 3D→2D 桥接
@@ -466,7 +764,8 @@ POINT3DALG_EXPORT int Point3DAlg_MeasureCloud(const Point3DAlg_PointCloud* in,
  *   -2 法线估计失败（底层返回空，理论上不发生——输入非空即有输出）；
  *   -3 method 不是 0/1、param 非法（k<3、radius<=0）；
  *   -4 内存分配失败；
- *   -99 PCL 异常。 */
+ *   -99 PCL 异常。
+ * 注：C API only（容器无法经 ABI v1 端口流转）。 */
 POINT3DALG_EXPORT int Point3DAlg_EstimateNormals(const Point3DAlg_PointCloud* in, int method,
                                                  double param, float** out_normals, int* out_count);
 
@@ -492,7 +791,8 @@ POINT3DALG_EXPORT int Point3DAlg_EstimateNormals(const Point3DAlg_PointCloud* in
  *   -3 desc_type 不是 0~3、param 非法（FPFH 半径<=0、协方差 k<3、
  *      最近邻距离 k<1）；
  *   -4 内存分配失败；
- *   -99 PCL 异常。 */
+ *   -99 PCL 异常。
+ * 注：C API only（容器无法经 ABI v1 端口流转）。 */
 POINT3DALG_EXPORT int Point3DAlg_ComputeFeature(const Point3DAlg_PointCloud* in, int desc_type,
                                                 double param, float** out_features,
                                                 int* out_dim, int* out_count);
@@ -544,18 +844,19 @@ typedef struct Point3DAlg_Mesh {
  *                              [1]=polynomial_order 可选（>=1，默认 2）
  *                              [2]=voxel_size 可选（>0 开启体素膨胀
  *                              上采样，<=0 仅投影平滑，默认 0）
- *                              必填 1 个，最多 3 个。输出仅顶点
+ *                              param_count ∈ [1,3]。输出仅顶点
  *                              （face_count=0，MLS 是点云算子非网格算子）
  *   3  Poisson 泊松重建        [0]=depth 可选（八叉树深度，默认 9）
- *                              [1]=iso_divide 可选（默认 8；>depth 时底层
- *                              自动钳到 depth，不报错）
- *                              [2]=samples_per_node 可选（默认 1.0）
- *                              最多 3 个。法线由本接口内部估计并强制
+ *                              [1]=iso_divide 可选（>=1，否则 -3；默认 8；
+ *                              >depth 时底层自动钳到 depth，不报错）
+ *                              [2]=samples_per_node 可选（>0，否则 -3；
+ *                              默认 1.0）
+ *                              param_count ∈ [0,3]。法线由本接口内部估计并强制
  *                              朝向一致化（见下），depth<2 → -3
  *   4  greedyProjection 贪婪   [0]=search_radius（>0，典型点距 2~5 倍）
  *      投影三角化              [1]=mu 可选（默认 2.5）  [2]=max_neighbors
  *                              可选（默认 100，>=3）
- *                              必填 1 个，最多 3 个
+ *                              param_count ∈ [1,3]
  *   5  marchingCubes Hoppe     [0]=resolution 可选（>=8，默认 64）
  *   6  marchingCubesRBF        [0]=resolution 可选（>=8，默认 64）
  *                              [1]=off_surface_epsilon 可选（离面绝对
@@ -585,7 +886,8 @@ typedef struct Point3DAlg_Mesh {
  *   -2 重建失败/空网格（含 type 8 有序点云限制、gridProjection 稀疏拒算）；
  *   -3 type 不是 0~8、param_count 与布局表不符、参数值非法（见上表）；
  *   -4 内存分配失败；
- *   -99 PCL 异常。 */
+ *   -99 PCL 异常。
+ * 注：C API only（容器无法经 ABI v1 端口流转）。 */
 POINT3DALG_EXPORT int Point3DAlg_ReconstructSurface(const Point3DAlg_PointCloud* in, int type,
                                                     const double* params, int param_count,
                                                     Point3DAlg_Mesh* out_mesh);
@@ -636,11 +938,34 @@ POINT3DALG_EXPORT void Point3DAlg_FreeMesh(Point3DAlg_Mesh* mesh);
  *   -3 op 不是 0~7、param_count 与布局表不符（含 op 5 的 params 缺失/
  *      非 3 倍数）、参数值非法（见上表）；
  *   -4 内存分配失败；
- *   -99 PCL 异常。 */
+ *   -99 PCL 异常。
+ * 注：C API only（容器无法经 ABI v1 端口流转）。 */
 POINT3DALG_EXPORT int Point3DAlg_MeshOp(const Point3DAlg_Mesh* in, int op,
                                         const double* params, int param_count,
                                         Point3DAlg_Mesh* out_mesh, double* out_scalar,
                                         float** out_array, int* out_array_count);
+
+/* ---------------------------------------------------------------------
+ * 9.12a 点到闭合网格带符号距离（GD&T 组第 5 项，1.5.0 新增——声明置于
+ * MeshOp 之后因 Point3DAlg_Mesh typedef 在本段定义；组内其余 4 接口见
+ * §9.10a）
+ * 带符号距离数组（内负外正；距离 = 点到三角面精确最近距离，符号 = 固定
+ * 斜向射线穿越三角面次数奇偶——奇为内，与面绕向无关）。仅闭合（水密）
+ * 网格符号有物理意义，非水密网格距离仍准、符号无意义。
+ * 底层 CloudProcessor::measurePointToMeshSignedDistance（暴力 O(n·f)，
+ * 网格大时调用方先用 MeshOp op 1 减面）。非有限点输出 NaN。
+ * MeshOp op 5（无符号逐点距离，params 承载查询点）已覆盖"少量查询点"
+ * 场景；本接口面向"整片点云 vs 检测网格"的批量口径（SoA 点云入参）。
+ * in：查询点云（逐点求解）；mesh：目标网格（只读）。
+ * out_distances：库 malloc float 数组（长度 = in->count，与输入逐行对齐），
+ *   用 Point3DAlg_FreeBuffer 释放。
+ * 错误码：0 成功；-1 in/mesh/out_distances/out_distance_count 为 NULL、
+ *   in 缺失或 mesh 无效（vertices/faces NULL、数量<=0）；-2 防御路径（底层
+ *   返回空——入口已拦空输入，正常不触发）；-4/-99 同全局约定。
+ * 注：C API only（容器无法经 ABI v1 端口流转）。 */
+POINT3DALG_EXPORT int Point3DAlg_MeasurePointToMeshSignedDistance(
+    const Point3DAlg_PointCloud* in, const Point3DAlg_Mesh* mesh,
+    float** out_distances, int* out_distance_count);
 
 /* ---------------------------------------------------------------------
  * 9.13 3D→2D 桥接（heightmap 组）
@@ -691,7 +1016,8 @@ POINT3DALG_EXPORT int Point3DAlg_CloudToHeightMap(const Point3DAlg_PointCloud* i
  *      结构本身不携带缓冲长度，调用方须保证 cells/mask 各含
  *      width*height 个元素——长度不足属调用方错误，无法在本层校验）；
  *   -2 hm 无效（valid=0）/宽高<=0/无有效格；
- *   -4 内存分配失败；-99 PCL 异常。 */
+ *   -4 内存分配失败；-99 PCL 异常。
+ * 注：C API only（容器无法经 ABI v1 端口流转）。 */
 POINT3DALG_EXPORT int Point3DAlg_HeightMapToCloud(const Point3DAlg_HeightMap* hm,
                                                   Point3DAlg_PointCloud* out);
 

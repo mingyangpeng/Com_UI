@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <RootNamespace>ComUI.Domain</RootNamespace>
+    <Version>0.1.0</Version>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- 全工程唯一数学栈：OpenTK.Mathematics（蓝图 §2 规则 1，禁 System.Numerics 几何类型）。
+         仅 BCL + 本包，零日志/零 Sdk/零 Avalonia 依赖 -->
+    <PackageReference Include="OpenTK.Mathematics" Version="4.9.*" />
+  </ItemGroup>
+
+</Project>

@@ -33,7 +33,11 @@ namespace ComUI.Plugin.NodeGraph;
 public sealed class NodeEditorView : UserControl, IDisposable, IPanelParamsProvider
 {
         // ===== 卡片布局常量（端口中心位置按此精确计算） =====
-    private const double CardW = 210, HeaderH = 28, BodyPad = 8, RowH = 24, ParamH = 30, PortD = 12;
+    // 卡片宽/头部/内边距/行高/端口直径是连线端口锚点公式参数，单一事实源在 EdgeGeometryController；
+    // 本类以 const 别名引用，全部调用点零改动。ParamH 仅卡片布局使用，仍留在本类。
+    private const double CardW = EdgeGeometryController.CardW, HeaderH = EdgeGeometryController.HeaderH,
+        BodyPad = EdgeGeometryController.BodyPad, RowH = EdgeGeometryController.RowH,
+        ParamH = 30, PortD = EdgeGeometryController.PortD;
     private const double CloudPreviewRatio = 0.75;   // 3D 预览高/宽比（无图像纵横比可循，取 4:3 视口）
     private const string DragFormat = "NodeDefId";
     private const string PipelineFormat = "PipelinePath";
@@ -50,6 +54,8 @@ public sealed class NodeEditorView : UserControl, IDisposable, IPanelParamsProvi
     private readonly ScaleTransform _scaleT = new(1, 1);
     private readonly TranslateTransform _transT = new();
     private readonly Border _editor;
+    private readonly EdgeGeometryController _edgeGeom;   // 连线几何（第一刀迁出）：端口锚点中心/整层重绘/锚点命中/端口命中/临时预览线
+    private readonly NodeScopeController _scopes;   // 循环作用域（第二刀迁出）：赋作用域/整层重绘/编辑态手柄拖拽/持久化
 
     private readonly Dictionary<string, Border> _cards = new();
     private readonly Dictionary<string, Ellipse> _dots = new();
@@ -75,13 +81,6 @@ public sealed class NodeEditorView : UserControl, IDisposable, IPanelParamsProvi
     private Connection? _bendEdge;
     private AnchorPoint? _dragAnchor;              // 正在拖的锚点
     private Point _dragAnchorPrev;                 // 锚点上次位置（增量基准）
-    // 作用域框编辑（双击框）
-    private ScopeRect? _editScope;                 // 正在编辑的作用域（指向循环节点的 Scope 实例）
-    private string? _editScopeNodeId;              // 拥有该 Scope 的循环节点 Id
-    private enum ScopeHandle { None, Move, L, R, T, B, TL, TR, BL, BR }
-    private ScopeHandle _scopeHandle;
-    private Point _scopeDragStart;                 // 拖动起点（世界坐标）
-    private ScopeRect _scopeDragOriginal;          // 拖动开始时的矩形副本
     private DragMode _mode = DragMode.None;
     private double _resizeStartW;   // Resize 按压时的卡片宽（增量基于起点；ComfyUI 式仅宽度可拉）
     private Point _lastScreen;
@@ -89,11 +88,9 @@ public sealed class NodeEditorView : UserControl, IDisposable, IPanelParamsProvi
     private bool _ctrlDown;         // 按住 Ctrl = 平移模式（Ctrl+左键拖动平移画布，触摸板友好；仅用于手型光标提示）
     private string? _dragNode;
     private (string Node, string Port, PortType Type)? _pending;
-    private Path? _tempEdge;
     private string? _selectedNode;   // 选中卡片（Del 删除目标）
     private Connection? _selectedEdge;   // 选中的连线（Del 删除目标；点画布/卡片取消）
     private readonly Dictionary<(string NodeId, string Port, bool Input), Ellipse> _portDots = new();   // 端口点实际控件（连线锚点以其布局位置为准）
-    private bool _edgeLayoutDirty;   // 锚点在布局完成前用了公式兜底 → 布局完成后补一次重绘
     private string? _clipNode;       // 卡片剪贴板（Ctrl+C 的节点片段 JSON）
     private int _pasteSeq;           // 连续粘贴的级联偏移序号
 
@@ -161,6 +158,28 @@ public sealed class NodeEditorView : UserControl, IDisposable, IPanelParamsProvi
             Focusable = true,   // 点画布即聚焦：Ctrl+S 等快捷键可达本视图
         };
 
+        // 连线几何控制器（第一刀迁出）：共享状态经构造注入（View 单点传入，禁止 Controller 互引）——
+        // 与 Cloud3D V3 CloudToolbarController 同模式；选中连线/拖线端点/锚点拖拽状态机经委托读写，仍归 View 所有。
+        _edgeGeom = new EdgeGeometryController(
+            _graph, _edges, _world, _tempLayer, _portDots,
+            () => _selectedEdge, SelectEdge,
+            RefreshPreviewNames,
+            () => _editor.Focus(),
+            () => _pending,
+            BeginEdgeBend,
+            _log);
+
+        // 循环作用域控制器（第二刀迁出）：共享状态经构造注入（View 单点传入，禁止 Controller 互引）——
+        // 与第一刀 EdgeGeometryController 同模式；作用域编辑态归控制器所有，进入拖拽
+        // （_mode = ScopeMove/ScopeResize + 指针捕获）经注入委托回调，拖拽状态机仍归 View 所有。
+        _scopes = new NodeScopeController(
+            _graph, _scopeLayer, _world,
+            () => _readOnly,
+            () => LoadedPath,
+            _log,
+            e => { _mode = DragMode.ScopeMove; e.Pointer.Capture(this); },
+            e => { _mode = DragMode.ScopeResize; e.Pointer.Capture(this); });
+
         var root = new Grid { RowDefinitions = new RowDefinitions("Auto,*") };
         root.Children.Add(BuildToolbar());
         _editor.SetValue(Grid.RowProperty, 1);
@@ -199,17 +218,11 @@ public sealed class NodeEditorView : UserControl, IDisposable, IPanelParamsProvi
                 e.Handled = true;
                 _ = SaveOrCopyAsync();
             }
-            else if (e.Key == Key.Delete && !e.Handled && !_readOnly && _editScope is not null)
+            else if (e.Key == Key.Delete && !e.Handled && !_readOnly && _scopes.HasEditScope)
             {
                 // 作用域编辑态 Del = 清除该循环节点的作用域框（回退连线闭包作用域）——优先于删节点
                 e.Handled = true;
-                var owner = _editScopeNodeId is not null ? _graph.FindNode(_editScopeNodeId) : null;
-                if (owner is not null) owner.Scope = null;
-                _editScope = null;
-                _editScopeNodeId = null;
-                RedrawScopes();
-                SaveScopeConfig();
-                _log("已清除循环作用域——作用域回退为「计数」连线闭包");
+                _scopes.ClearEditScope();
             }
             else if (e.Key == Key.Back && !e.Handled && !_readOnly && _selectedEdge is { } resetEdge)
             {
@@ -304,9 +317,7 @@ public sealed class NodeEditorView : UserControl, IDisposable, IPanelParamsProvi
         // 端口锚点依赖布局：卡片尺寸变化（如预览区出现）/标签激活后的首次布局都要补画连线
         _world.LayoutUpdated += (_, _) =>
         {
-            if (!_edgeLayoutDirty) return;
-            _edgeLayoutDirty = false;
-            RedrawEdges();
+            if (_edgeGeom.ConsumeLayoutDirty()) RedrawEdges();   // 脏标记迁至 EdgeGeometryController（取走即清）
         };
 
         _debounce = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(500) };
@@ -641,12 +652,7 @@ public sealed class NodeEditorView : UserControl, IDisposable, IPanelParamsProvi
         SelectCard(null);
         SelectEdge(null);   // 点画布空白同时取消连线选中（内部去重，无选中时零开销）
         ClearMultiSelect(); // 点空白清空框选多选（把卡片蓝框恢复）
-        if (_editScope is not null)   // 退出作用域编辑态
-        {
-            _editScope = null;
-            _editScopeNodeId = null;
-            RedrawScopes();
-        }
+        _scopes.ExitEditScope();   // 退出作用域编辑态（未在编辑时内部直接返回，零开销）
         var props = e.GetCurrentPoint(_editor).Properties;
         // 仅空白画布（world/_editor 自身）触发平移/框选；节点、滑块等内部 Border 不得抢捕获
         bool onBackground = ReferenceEquals(e.Source, _world) || ReferenceEquals(e.Source, _editor) ||
@@ -739,7 +745,7 @@ public sealed class NodeEditorView : UserControl, IDisposable, IPanelParamsProvi
             case DragMode.Connect:
             {
                 var w = e.GetPosition(_world);
-                UpdateTempEdge(w);
+                _edgeGeom.UpdateTempEdge(w);
                 break;
             }
             case DragMode.EdgeBend when _bendEdge is not null:
@@ -755,35 +761,14 @@ public sealed class NodeEditorView : UserControl, IDisposable, IPanelParamsProvi
                 RedrawEdges();
                 break;
             }
-            case DragMode.ScopeMove when _editScope is not null:
+            case DragMode.ScopeMove when _scopes.HasEditScope:
             {
-                var p = e.GetPosition(_world);
-                double dx = p.X - _scopeDragStart.X, dy = p.Y - _scopeDragStart.Y;
-                _editScope.X = _scopeDragOriginal.X + dx;
-                _editScope.Y = _scopeDragOriginal.Y + dy;
-                RedrawScopes();
+                _scopes.MoveScopeDrag(e.GetPosition(_world));
                 break;
             }
-            case DragMode.ScopeResize when _editScope is not null:
+            case DragMode.ScopeResize when _scopes.HasEditScope:
             {
-                var p = e.GetPosition(_world);
-                double dx = p.X - _scopeDragStart.X, dy = p.Y - _scopeDragStart.Y;
-                var o = _scopeDragOriginal;
-                double x = o.X, y = o.Y, w = o.W, h = o.H;
-                const double min = 60;
-                switch (_scopeHandle)
-                {
-                    case ScopeHandle.L: x = Math.Min(o.X + dx, o.X + o.W - min); w = o.X + o.W - x; break;
-                    case ScopeHandle.R: w = Math.Max(min, o.W + dx); break;
-                    case ScopeHandle.T: y = Math.Min(o.Y + dy, o.Y + o.H - min); h = o.Y + o.H - y; break;
-                    case ScopeHandle.B: h = Math.Max(min, o.H + dy); break;
-                    case ScopeHandle.TL: x = Math.Min(o.X + dx, o.X + o.W - min); w = o.X + o.W - x; y = Math.Min(o.Y + dy, o.Y + o.H - min); h = o.Y + o.H - y; break;
-                    case ScopeHandle.TR: w = Math.Max(min, o.W + dx); y = Math.Min(o.Y + dy, o.Y + o.H - min); h = o.Y + o.H - y; break;
-                    case ScopeHandle.BL: x = Math.Min(o.X + dx, o.X + o.W - min); w = o.X + o.W - x; h = Math.Max(min, o.H + dy); break;
-                    case ScopeHandle.BR: w = Math.Max(min, o.W + dx); h = Math.Max(min, o.H + dy); break;
-                }
-                _editScope.X = x; _editScope.Y = y; _editScope.W = w; _editScope.H = h;
-                RedrawScopes();
+                _scopes.ResizeScopeDrag(e.GetPosition(_world));
                 break;
             }
             case DragMode.ScopeSelect:
@@ -823,8 +808,8 @@ public sealed class NodeEditorView : UserControl, IDisposable, IPanelParamsProvi
             double width = Math.Abs(w.X - _scopeStart.X), height = Math.Abs(w.Y - _scopeStart.Y);
             _tempLayer.Children.Clear();
             _rubberBand = null;
-            if (width > 20 && height > 20)
-                ApplyScopeRect(new ScopeRect { X = x, Y = y, W = width, H = height });
+                if (width > 20 && height > 20)
+                    _scopes.ApplyScopeRect(new ScopeRect { X = x, Y = y, W = width, H = height });
         }
         else if (_mode == DragMode.Marquee)
         {
@@ -842,7 +827,7 @@ public sealed class NodeEditorView : UserControl, IDisposable, IPanelParamsProvi
             var w = e.GetPosition(_world);
             // 只找输入口：拖动起点恒为连线输出侧（点输入口拖动时也已换算成其上游输出）。
             // 允许同节点自连接（模糊输出→模糊输入 = 迭代自反馈，成环检测会自动标 Feedback）。
-            var hit = HitPort(w, inputsOnly: true);
+            var hit = _edgeGeom.HitPort(w, inputsOnly: true);
             // 类型相配才可落；例外：Control 起线（flow.for/while 的「计数」作用域标记）可落任意输入口
             if (hit is { } target && (target.port.Type == _pending.Value.Type || _pending.Value.Type == PortType.Control))
             {
@@ -853,7 +838,7 @@ public sealed class NodeEditorView : UserControl, IDisposable, IPanelParamsProvi
                 RedrawEdges();          // 立即显示新连线（否则要等下一次节点拖动才重绘）
                 ScheduleAutoRun();
             }
-            RemoveTempEdge();
+            _edgeGeom.RemoveTempEdge();
         }
         else if (_mode == DragMode.EdgeBend)
         {
@@ -863,8 +848,7 @@ public sealed class NodeEditorView : UserControl, IDisposable, IPanelParamsProvi
         }
         else if (_mode is DragMode.ScopeMove or DragMode.ScopeResize)
         {
-            if (!_readOnly) SaveScopeConfig();   // Scope 随 pipeline.json 持久化
-            RedrawScopes();   // 退出编辑态重画（无手柄）
+            _scopes.EndScopeDrag();   // Scope 随 pipeline.json 持久化 + 退出编辑态重画（无手柄）
         }
             _mode = DragMode.None;
             _dragNode = null;
@@ -1332,7 +1316,7 @@ public sealed class NodeEditorView : UserControl, IDisposable, IPanelParamsProvi
         {
             Width = PortD,
             Height = PortD,
-            Fill = PortBrush(port.Type),
+            Fill = EdgeGeometryController.PortBrush(port.Type),
             Stroke = new SolidColorBrush(Color.FromRgb(0x14, 0x14, 0x19)),
             StrokeThickness = 2,
             VerticalAlignment = VerticalAlignment.Center,
@@ -1372,7 +1356,7 @@ public sealed class NodeEditorView : UserControl, IDisposable, IPanelParamsProvi
             {
                 _mode = DragMode.Connect;
                 e.Pointer.Capture(this);
-                StartTempEdge(e.GetPosition(_world));
+                _edgeGeom.StartTempEdge(e.GetPosition(_world));
             }
         };
 
@@ -1939,147 +1923,22 @@ public sealed class NodeEditorView : UserControl, IDisposable, IPanelParamsProvi
 
     // ==================== 连线 ====================
 
-    private Point OutPortCenter(NodeInstance n, string port)
+    /// <summary>整层重绘连线（端口锚点中心/几何/命中层已迁至 EdgeGeometryController——NodeGraph 第一刀）；
+    /// 此处仅委托，本类 17 处调用点零改动。</summary>
+    private void RedrawEdges() => _edgeGeom.RedrawEdges();
+
+    /// <summary>连线命中层「已选中再次点击」→ 启动锚点拖拽：拖拽状态机字段（_bendEdge/_dragAnchor/
+    /// _dragAnchorPrev/_mode + 指针捕获）仍归本 View 所有，经构造注入的回调进入（Cloud3D V3 同款 View 单点传入）。
+    /// 语句序列与迁移前 1:1：登记 _bendEdge → 登记锚点增量基准 → 置 EdgeBend 模式 → 捕获指针 → 重绘 → 日志。</summary>
+    private void BeginEdgeBend(Connection edge, AnchorPoint anchor, Point press, PointerPressedEventArgs e)
     {
-        if (_portDots.TryGetValue((n.Id, port, false), out var odot))
-        {
-            if (odot.IsArrangeValid)
-            {
-                var oc = odot.TranslatePoint(new Point(PortD / 2.0, PortD / 2.0), _world);
-                if (oc is { } occ) return occ;   // 实际布局位置优先（draw 卡片预览区会改变端口行位置）
-            }
-            _edgeLayoutDirty = true;   // 已登记但未布局/未挂树：布局完成后 LayoutUpdated 补画
-        }
-        var def = NodeDefs.Map[n.DefId];
-        int idx = def.Outputs.ToList().FindIndex(p => p.Name == port);
-        int inCount = def.Inputs.Length;
-        return new Point(n.X + (n.Width ?? CardW) - 15, n.Y + HeaderH + BodyPad + (inCount + idx + 0.5) * RowH);
-    }
-
-    private Point InPortCenter(NodeInstance n, string port)
-    {
-        if (_portDots.TryGetValue((n.Id, port, true), out var idot))
-        {
-            if (idot.IsArrangeValid)
-            {
-                var ic = idot.TranslatePoint(new Point(PortD / 2.0, PortD / 2.0), _world);
-                if (ic is { } icc) return icc;
-            }
-            _edgeLayoutDirty = true;
-        }
-        var def = NodeDefs.Map[n.DefId];
-        int idx = def.Inputs.ToList().FindIndex(p => p.Name == port);
-        return new Point(n.X + 15, n.Y + HeaderH + BodyPad + (idx + 0.5) * RowH);
-    }
-
-    private void RedrawEdges()
-    {
-        // 整层重建：清掉所有连线相关子项（Path 可视线/halo/命中层 + Ellipse 锚点圆点），
-        // 只保留临时预览线（不在本层）。此前只删 Path 导致锚点圆点残留越积越多。
-        for (int i = _edges.Children.Count - 1; i >= 0; i--)
-            if (!ReferenceEquals(_edges.Children[i], _tempEdge))
-                _edges.Children.RemoveAt(i);
-
-        foreach (var c in _graph.Connections)
-        {
-            var from = _graph.FindNode(c.FromNode);
-            var to = _graph.FindNode(c.ToNode);
-            if (from is null || to is null) continue;
-            var p0 = OutPortCenter(from, c.FromPort);
-            var p1 = InPortCenter(to, c.ToPort);
-            var type = NodeDefs.Map[from.DefId].Outputs.First(o => o.Name == c.FromPort).Type;
-            bool selected = ReferenceEquals(c, _selectedEdge);
-
-            // 选中高亮：白色宽线垫底（先画，位于可视线下方）
-            if (selected)
-            {
-                var halo = EdgePath(p0, p1, new SolidColorBrush(Color.FromRgb(0xE8, 0xE8, 0xEC)), 7, c.Bend, c.Bend2, c.Anchors);
-                halo.IsHitTestVisible = false;
-                _edges.Children.Add(halo);
-            }
-
-            // 可视线：反馈边=琥珀色虚线（回灌上一轮结果）；普通边=类型色；选中时略加粗
-            var path = EdgePath(p0, p1, c.Feedback
-                ? new SolidColorBrush(Color.FromRgb(0xEF, 0x9F, 0x27))
-                : PortBrush(type), selected ? 3 : 2.2, c.Bend, c.Bend2, c.Anchors);
-            if (c.Feedback) path.StrokeDashArray = new AvaloniaList<double> { 6, 4 };
-            path.IsHitTestVisible = false;
-            _edges.Children.Add(path);
-
-            // 选中时画出锚点手柄（纯显示；点击由下方命中层接管，按位置判断是否是已有锚点）
-            if (selected)
-                foreach (var an in c.Anchors)
-                {
-                    var dot = new Ellipse
-                    {
-                        Width = 9, Height = 9,
-                        Fill = new SolidColorBrush(Color.FromRgb(0xEF, 0x9F, 0x27)),
-                        Stroke = new SolidColorBrush(Color.FromRgb(0x23, 0x23, 0x26)),
-                        StrokeThickness = 1.5,
-                        IsHitTestVisible = false,
-                    };
-                    Canvas.SetLeft(dot, an.X - 4.5);
-                    Canvas.SetTop(dot, an.Y - 4.5);
-                    _edges.Children.Add(dot);
-                }
-
-            // 透明粗命中层：14px 扩大点击区，盖在最上。
-            // 第一次点击=选中点亮；已点亮时再次点击=直接拖拽改变曲线走向（端点不变）。
-            var hit = EdgePath(p0, p1, Brushes.Transparent, 14, c.Bend, c.Bend2, c.Anchors);
-            hit.Tag = c;
-            hit.Cursor = new Cursor(selected ? StandardCursorType.SizeAll : StandardCursorType.Hand);
-            ToolTip.SetTip(hit, selected
-                ? "再次单击拖锚点（局部变形）· Backspace 重置为直线 · Del 删除 · 点空白取消"
-                : "单击选中连线；选中后再次单击可在按下处插入锚点并拖动");
-            hit.PointerPressed += (_, e) =>
-            {
-                if (!e.GetCurrentPoint(hit).Properties.IsLeftButtonPressed) return;
-                e.Handled = true;
-                _editor.Focus();   // 确保键盘焦点在本控件树内，Del 才能删除选中连线
-                bool wasSelected = ReferenceEquals(_selectedEdge, c);
-                SelectEdge(c);     // 已选中时内部去重直接 return，不会重绘打断本次拖拽
-                if (wasSelected)
-                {
-                    // 已点亮 → 再次点击即可拖拽（端点不变）。
-                    // 局部变形：命中已有锚点就拖它；否则在按下处的曲线上插入一个新锚点再拖。
-                    _bendEdge = c;
-                    var press = e.GetPosition(_world);
-                    const double hitR = 14;   // 锚点命中半径（世界坐标）
-                    const int maxAnchors = 3; // 每条连线锚点上限，防止点满屏小圆点
-                    var existing = c.Anchors.FirstOrDefault(a =>
-                        Math.Abs(a.X - press.X) < hitR && Math.Abs(a.Y - press.Y) < hitR);
-                    if (existing is null)
-                    {
-                        if (c.Anchors.Count >= maxAnchors)
-                        {
-                            // 已达上限：不插入，改拖离按下处最近的锚点
-                            existing = c.Anchors.OrderBy(a => Distance(new Point(a.X, a.Y), press)).First();
-                            _log($"锚点已达上限（{maxAnchors} 个），改为拖动最近锚点；Backspace 可清空重设");
-                        }
-                        else
-                        {
-                            existing = new AnchorPoint();
-                            // 插在曲线上离按下点最近的位置（按锚点顺序）
-                            var at = CurvePointAt(p0, p1, c.Bend, c.Bend2, c.Anchors, press);
-                            existing.X = at.X; existing.Y = at.Y;
-                            int ins = 0;
-                            while (ins < c.Anchors.Count && c.Anchors[ins].X < existing.X) ins++;
-                            c.Anchors.Insert(ins, existing);
-                            if (c.Anchors.Count == 1) { c.Bend = 0; c.Bend2 = 0; }   // 清掉旧单段模式残留偏移，锚点几何自足
-                        }
-                    }
-                    _dragAnchor = existing;
-                    _dragAnchorPrev = press;
-                    _mode = DragMode.EdgeBend;
-                    e.Pointer.Capture(this);
-                    RedrawEdges();
-                    _log("锚点拖拽中：只有按住的这一段跟手，端点不变；Del 删除连线，双击空白处取消选中");
-                }
-            };
-            _edges.Children.Add(hit);
-        }
-        _edges.InvalidateVisual();
-        RefreshPreviewNames();   // 连接变化 → 未自定义的变量名跟随新输入源
+        _bendEdge = edge;
+        _dragAnchor = anchor;
+        _dragAnchorPrev = press;
+        _mode = DragMode.EdgeBend;
+        e.Pointer.Capture(this);
+        RedrawEdges();
+        _log("锚点拖拽中：只有按住的这一段跟手，端点不变；Del 删除连线，双击空白处取消选中");
     }
 
     /// <summary>draw 卡片变量名框刷新：未自定义（Params 无 __varName）时显示当前解析结果（输入源节点名）。</summary>
@@ -2097,333 +1956,20 @@ public sealed class NodeEditorView : UserControl, IDisposable, IPanelParamsProvi
         }
     }
 
-    /// <summary>贝塞尔两控制点的水平外伸距离（随两端水平距离自适应；回连时加大避开卡片）。</summary>
-    private static double EdgeDx(Point p0, Point p1)
-    {
-        double dx = Math.Clamp(Math.Abs(p1.X - p0.X) * 0.55, 30, 160);
-        if (p1.X < p0.X) dx = Math.Clamp(dx + 90, 120, 260);
-        return dx;
-    }
-
-    /// <summary>求曲线上离鼠标最近的世界坐标点（与 EdgeFigure 同构：无锚点单段 / 有锚点多段）。
-    /// 插入新锚点时用它定位锚点初始位置，保证插下去的瞬间线不变形。</summary>
-    private static Point CurvePointAt(Point p0, Point p1, double bend, double bend2,
-        IReadOnlyList<AnchorPoint>? anchors, Point mouse)
-    {
-        Point best = p0;
-        double bestD = double.MaxValue;
-        void Consider(double x, double y)
-        {
-            double d = (x - mouse.X) * (x - mouse.X) + (y - mouse.Y) * (y - mouse.Y);
-            if (d < bestD) { bestD = d; best = new Point(x, y); }
-        }
-        void SampleBezier(Point a, Point c1, Point c2, Point b, int steps)
-        {
-            for (int i = 0; i <= steps; i++)
-            {
-                double t = (double)i / steps, u = 1 - t;
-                double x = u * u * u * a.X + 3 * u * u * t * c1.X + 3 * u * t * t * c2.X + t * t * t * b.X;
-                double y = u * u * u * a.Y + 3 * u * u * t * c1.Y + 3 * u * t * t * c2.Y + t * t * t * b.Y;
-                Consider(x, y);
-            }
-        }
-
-        if (anchors is null || anchors.Count == 0)
-        {
-            double dx = EdgeDx(p0, p1);
-            SampleBezier(p0, new Point(p0.X + dx, p0.Y + bend),
-                new Point(p1.X - dx, p1.Y + bend2), p1, 80);
-        }
-        else
-        {
-            // 与 EdgeFigure 锚点模式同构：水平切线多段采样（bend/bend2 在锚点模式下不参与）
-            var pts = new List<Point> { p0 };
-            foreach (var an in anchors) pts.Add(new Point(an.X, an.Y));
-            pts.Add(p1);
-            for (int i = 0; i < pts.Count - 1; i++)
-            {
-                var A = pts[i];
-                var B = pts[i + 1];
-                double dx = EdgeDx(A, B);
-                SampleBezier(A, new Point(A.X + dx, A.Y), new Point(B.X - dx, B.Y), B, 40);
-            }
-        }
-        return best;
-    }
-
-    /// <summary>构造连线几何：无锚点=单段贝塞尔（bend/bend2）；有锚点=水平切线多段贝塞尔
-    /// 平滑穿过 p0→锚点…→p1（锚点局部可拖，端点不变）。返回 PathFigure 供可视层/命中层共用。</summary>
-    private static PathFigure EdgeFigure(Point p0, Point p1, double bend = 0, double bend2 = 0,
-        IReadOnlyList<AnchorPoint>? anchors = null)
-    {
-        var fig = new PathFigure { StartPoint = p0, IsClosed = false };
-        var seg = new PolyBezierSegment();
-
-        if (anchors is null || anchors.Count == 0)
-        {
-            double dx = EdgeDx(p0, p1);
-            seg.Points.Add(new Point(p0.X + dx, p0.Y + bend));
-            seg.Points.Add(new Point(p1.X - dx, p1.Y + bend2));
-            seg.Points.Add(p1);
-        }
-        else
-        {
-            // 水平切线模式（节点编辑器标准走线）：每段控制点沿水平方向外伸。
-            // 不用 Catmull-Rom——锚点稀少时切线估计 (pAfter-pPrev)/6 跨度过大导致过冲突起。
-            // 水平切线：曲线平缓、端口水平出入，锚点两侧同为水平切线 → 平滑无鼓包。
-            var pts = new List<Point> { p0 };
-            foreach (var a in anchors) pts.Add(new Point(a.X, a.Y));
-            pts.Add(p1);
-            for (int i = 0; i < pts.Count - 1; i++)
-            {
-                var A = pts[i];
-                var B = pts[i + 1];
-                double dx = EdgeDx(A, B);
-                seg.Points.Add(new Point(A.X + dx, A.Y));   // 出控制点（水平外伸）
-                seg.Points.Add(new Point(B.X - dx, B.Y));   // 入控制点（水平外伸）
-                seg.Points.Add(B);
-            }
-        }
-        fig.Segments.Add(seg);
-        return fig;
-    }
-
-    private static Path EdgePath(Point p0, Point p1, IBrush brush, double thickness = 2.2,
-        double bend = 0, double bend2 = 0, IReadOnlyList<AnchorPoint>? anchors = null)
-    {
-        return new Path
-        {
-            Stroke = brush,
-            StrokeThickness = thickness,
-            Data = new PathGeometry { Figures = { EdgeFigure(p0, p1, bend, bend2, anchors) } },
-        };
-    }
-
-    private (NodeInstance node, PortDef port)? HitPort(Point world, bool inputsOnly = false)
-    {
-        (NodeInstance, PortDef)? best = null;
-        double bestDist = 16;
-        foreach (var n in _graph.Nodes)
-        {
-            var def = NodeDefs.Map[n.DefId];
-            for (int i = 0; i < def.Inputs.Length; i++)
-            {
-                double d = Distance(world, InPortCenter(n, def.Inputs[i].Name));
-                if (d < bestDist) { bestDist = d; best = (n, def.Inputs[i]); }
-            }
-            if (inputsOnly) continue;   // 目标必须是输入口（避免自连接时误命中近旁的输出口）
-            for (int i = 0; i < def.Outputs.Length; i++)
-            {
-                double d = Distance(world, OutPortCenter(n, def.Outputs[i].Name));
-                if (d < bestDist) { bestDist = d; best = (n, def.Outputs[i]); }
-            }
-        }
-        return best;
-    }
-
-    private static double Distance(Point a, Point b)
-    {
-        double dx = a.X - b.X, dy = a.Y - b.Y;
-        return Math.Sqrt(dx * dx + dy * dy);
-    }
-
-    private void StartTempEdge(Point world) => UpdateTempEdge(world);
-
-    /// <summary>重建预览线：整层清空后只放一条贝塞尔曲线（杜绝任何残留/重复）。</summary>
-    private void UpdateTempEdge(Point world)
-    {
-        if (_pending is null) return;
-        _tempLayer.Children.Clear();
-        var p0 = OutPosOf(_pending.Value);
-        double dx = Math.Clamp(Math.Abs(world.X - p0.X) * 0.55, 30, 160);
-        if (world.X < p0.X) dx = Math.Clamp(dx + 90, 120, 260);
-
-        var geo = new StreamGeometry();
-        using (var g = geo.Open())
-        {
-            g.BeginFigure(p0, false);
-            g.CubicBezierTo(new Point(p0.X + dx, p0.Y), new Point(world.X - dx, world.Y), world);
-            g.EndFigure(false);
-        }
-        _tempEdge = new Path { Stroke = Brushes.White, StrokeThickness = 2.2, Data = geo };
-        _tempLayer.Children.Add(_tempEdge);
-    }
-
-    private Point OutPosOf((string Node, string Port, PortType Type) pending)
-    {
-        var n = _graph.FindNode(pending.Node)!;
-        var def = NodeDefs.Map[n.DefId];
-        // 从输入端口拆线拖出时，起点是上游的输出端口
-        return def.Outputs.Any(o => o.Name == pending.Port)
-            ? OutPortCenter(n, pending.Port)
-            : InPortCenter(n, pending.Port);
-    }
-
-    private void RemoveTempEdge()
-    {
-        _tempLayer.Children.Clear();   // 清空整个预览层，杜绝残留直线
-        if (_tempEdge is null) return;
-        _edges.Children.Remove(_tempEdge);
-        _tempEdge = null;
-    }
-
     // ==================== 循环作用域框选 ====================
 
-    /// <summary>右击框选完成：把矩形赋给框内循环节点，并重绘作用域可视化。</summary>
-    private void ApplyScopeRect(ScopeRect rect)
-    {
-        // 框内找循环算子——判定规则与执行器一致：卡片左上角落入矩形（GraphExecutor r.Contains(n.X, n.Y)）
-        var loopsInBox = _graph.Nodes.Where(n =>
-            n.DefId is "flow.for" or "flow.while" &&
-            rect.Contains(n.X, n.Y)).ToList();
+    // 循环作用域框选已整体迁至 NodeScopeController（NodeGraph 第二刀）：右击框选赋作用域、
+    // 虚线框整层重绘（边框命中条带 + 编辑态 8 手柄）、拖动/缩放状态机、Del 清除、持久化写回。
+    // 共享状态构造注入（View 单点传入，禁止 Controller 互引），进入拖拽经注入委托回调（拖拽
+    // 状态机 _mode/指针捕获仍归 View 所有）；作用域编辑态归控制器所有。
+    // 本类保留两个同名委托锚点——其余调用点（KeyDown Backspace 重置连线、EdgeBend 松手、
+    // DeleteNode、ClearAll、LoadGraphFile）零改动，与第一刀 RedrawEdges 同款。
 
-        if (loopsInBox.Count == 0)
-        {
-            _log("框内没有循环算子（For/While）——请把循环算子也框进来");
-            return;
-        }
+    /// <summary>重绘所有循环节点的作用域虚线框（委托 NodeScopeController，锚点别名）。</summary>
+    private void RedrawScopes() => _scopes.RedrawScopes();
 
-        // 每个框内循环节点都应用该矩形（多循环的并集执行器会处理）
-        foreach (var n in loopsInBox) n.Scope = rect;
-        RedrawScopes();
-        int count = _graph.Nodes.Count(n => rect.Contains(n.X, n.Y));
-        _log($"已设置循环作用域：{count} 个节点在框内（每轮迭代执行），框外节点只执行一次；右键框选可重设");
-        if (!_readOnly) SaveScopeConfig();
-    }
-
-    /// <summary>重绘所有循环节点的作用域虚线框（世界坐标）。</summary>
-    private void RedrawScopes()
-    {
-        _scopeLayer.Children.Clear();
-        foreach (var n in _graph.Nodes)
-        {
-            if (n.Scope is not { } r) continue;
-            bool editing = ReferenceEquals(r, _editScope);
-            // 视觉框：纯显示，不参与命中——框内空白点击应穿透到画布（平移/取消选中），只有边框线可点
-            var box = new Rectangle
-            {
-                Stroke = new SolidColorBrush(editing
-                    ? Color.FromRgb(0xEF, 0x9F, 0x27) : Color.FromRgb(0x7F, 0x77, 0xDD)),
-                StrokeThickness = editing ? 2 : 1.5,
-                StrokeDashArray = new AvaloniaList<double> { 6, 4 },
-                Fill = new SolidColorBrush(Color.FromArgb(0x0E, 0x7F, 0x77, 0xDD)),
-                IsHitTestVisible = false,
-            };
-            Canvas.SetLeft(box, r.X);
-            Canvas.SetTop(box, r.Y);
-            box.Width = r.W;
-            box.Height = r.H;
-            _scopeLayer.Children.Add(box);
-
-            // 四条边框命中条带（透明、10px 宽）：点击边框线=选中并可整体拖动
-            AddScopeBorderHits(r, n, editing);
-
-            if (editing) AddScopeHandles(r, n.Id);
-        }
-    }
-
-    /// <summary>四条边框命中条带：只有点在边框线上才能选中/拖动作用域框。
-    /// 框内空白不设命中，点击会穿透到画布（平移画布 / 取消选中），避免误触。</summary>
-    private void AddScopeBorderHits(ScopeRect r, NodeInstance owner, bool editing)
-    {
-        const double band = 10;   // 命中带宽（世界坐标），沿边框线中心 ±5
-        var bands = new (double X, double Y, double W, double H)[]
-        {
-            (r.X - band / 2, r.Y - band / 2, r.W + band, band),              // 上
-            (r.X - band / 2, r.Y + r.H - band / 2, r.W + band, band),        // 下
-            (r.X - band / 2, r.Y + band / 2, band, Math.Max(0, r.H - band)), // 左
-            (r.X + r.W - band / 2, r.Y + band / 2, band, Math.Max(0, r.H - band)), // 右
-        };
-        foreach (var (bx, by, bw, bh) in bands)
-        {
-            if (bw <= 0 || bh <= 0) continue;
-            var b = new Border
-            {
-                Background = Brushes.Transparent,   // 透明但可命中
-                Cursor = new Cursor(editing ? StandardCursorType.SizeAll : StandardCursorType.Hand),
-            };
-            Canvas.SetLeft(b, bx);
-            Canvas.SetTop(b, by);
-            b.Width = bw;
-            b.Height = bh;
-            b.PointerPressed += (_, e) =>
-            {
-                if (!e.GetCurrentPoint(b).Properties.IsLeftButtonPressed) return;
-                e.Handled = true;   // 阻止冒泡到画布（否则会立刻取消选中）
-                _editScope = r;
-                _editScopeNodeId = owner.Id;
-                _scopeHandle = ScopeHandle.Move;
-                _scopeDragStart = e.GetPosition(_world);
-                _scopeDragOriginal = new ScopeRect { X = r.X, Y = r.Y, W = r.W, H = r.H };
-                _mode = DragMode.ScopeMove;
-                e.Pointer.Capture(this);
-                RedrawScopes();   // 重画显示手柄 + 琥珀色选中态
-                if (!editing) _log("已选中作用域框：拖边框整体移动、拖四角/四边缩放、Del 清除；点框内空白或画布空白退出");
-            };
-            _scopeLayer.Children.Add(b);
-        }
-    }
-
-    /// <summary>编辑态作用域框的 8 个手柄（4角4边），拖动缩放矩形。</summary>
-    private void AddScopeHandles(ScopeRect r, string nodeId)
-    {
-        var handles = new (double X, double Y, ScopeHandle H, StandardCursorType Cursor)[]
-        {
-            (r.X, r.Y, ScopeHandle.TL, StandardCursorType.TopLeftCorner),
-            (r.X + r.W, r.Y, ScopeHandle.TR, StandardCursorType.TopRightCorner),
-            (r.X, r.Y + r.H, ScopeHandle.BL, StandardCursorType.BottomLeftCorner),
-            (r.X + r.W, r.Y + r.H, ScopeHandle.BR, StandardCursorType.BottomRightCorner),
-            (r.X + r.W / 2, r.Y, ScopeHandle.T, StandardCursorType.SizeNorthSouth),
-            (r.X + r.W / 2, r.Y + r.H, ScopeHandle.B, StandardCursorType.SizeNorthSouth),
-            (r.X, r.Y + r.H / 2, ScopeHandle.L, StandardCursorType.SizeWestEast),
-            (r.X + r.W, r.Y + r.H / 2, ScopeHandle.R, StandardCursorType.SizeWestEast),
-        };
-        foreach (var (hx, hy, h, cursor) in handles)
-        {
-            var handle = new Rectangle
-            {
-                Width = 10, Height = 10,
-                Fill = new SolidColorBrush(Color.FromRgb(0xEF, 0x9F, 0x27)),
-                Stroke = new SolidColorBrush(Color.FromRgb(0x23, 0x23, 0x26)),
-                StrokeThickness = 1,
-                Cursor = new Cursor(cursor),
-            };
-            Canvas.SetLeft(handle, hx - 5);
-            Canvas.SetTop(handle, hy - 5);
-            handle.PointerPressed += (_, e) =>
-            {
-                if (!e.GetCurrentPoint(handle).Properties.IsLeftButtonPressed) return;
-                e.Handled = true;
-                _editScope = r;
-                _editScopeNodeId = nodeId;
-                _scopeHandle = h;
-                _scopeDragStart = e.GetPosition(_world);
-                _scopeDragOriginal = new ScopeRect { X = r.X, Y = r.Y, W = r.W, H = r.H };
-                _mode = DragMode.ScopeResize;
-                e.Pointer.Capture(this);
-            };
-            _scopeLayer.Children.Add(handle);
-        }
-    }
-
-    /// <summary>框选后自动持久化作用域（若已加载算法文件，直接写回；新页等用户保存）。</summary>
-    private void SaveScopeConfig()
-    {
-        if (LoadedPath is null || !File.Exists(LoadedPath) || _readOnly) return;
-        try
-        {
-            var name = IOPath.GetFileNameWithoutExtension(LoadedPath).Replace(".pipeline", "");
-            File.WriteAllText(LoadedPath, _graph.Serialize(name));
-        }
-        catch { /* 作用域内存态已生效，写回失败不影响本次运行 */ }
-    }
-
-    private static IBrush PortBrush(PortType t) => t switch
-    {
-        PortType.Image => new SolidColorBrush(Color.FromRgb(0x4F, 0xC3, 0xF7)),   // 图像=蓝
-        PortType.Control => new SolidColorBrush(Color.FromRgb(0xE0, 0xA4, 0x51)), // 控制（循环计数/作用域标记）=琥珀
-        _ => new SolidColorBrush(Color.FromRgb(0x81, 0xC7, 0x84)),                // 点云=绿
-    };
+    /// <summary>框选/拖拽后自动持久化作用域（委托 NodeScopeController，锚点别名）。</summary>
+    private void SaveScopeConfig() => _scopes.SaveScopeConfig();
 
     private static readonly IBrush IdleBrush = new SolidColorBrush(Color.FromRgb(0x77, 0x77, 0x7C));
 

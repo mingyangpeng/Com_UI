@@ -164,6 +164,7 @@ void SubPixelEdgePoints(const cv::Mat& gray, const std::vector<cv::Point>& conto
 
 extern "C" {
 
+// 灰度化：1 通道原样拷贝；3/4 通道转灰度输出 1 通道
 int Image2DAlg_ToGray(const Image2DAlg_Image* in, Image2DAlg_Image* out) {
     cv::Mat src;
     if (int rc = Wrap(in, src)) return rc;
@@ -175,6 +176,7 @@ int Image2DAlg_ToGray(const Image2DAlg_Image* in, Image2DAlg_Image* out) {
     }
 }
 
+// Gamma 校正：LUT 一次查表，输出通道与输入一致（gamma < 0.05 钳为 0.05）
 int Image2DAlg_Gamma(const Image2DAlg_Image* in, double gamma, Image2DAlg_Image* out) {
     cv::Mat src;
     if (int rc = Wrap(in, src)) return rc;
@@ -192,6 +194,7 @@ int Image2DAlg_Gamma(const Image2DAlg_Image* in, double gamma, Image2DAlg_Image*
     }
 }
 
+// 阈值化（mode 0~4）：彩色先转灰度，输出 1 通道
 int Image2DAlg_Threshold(const Image2DAlg_Image* in, int mode, double thresh, double maxval,
                          int block_size, double C, Image2DAlg_Image* out) {
     cv::Mat src;
@@ -218,6 +221,7 @@ int Image2DAlg_Threshold(const Image2DAlg_Image* in, int mode, double thresh, do
     }
 }
 
+// 统一二值化（mode 0~10）：单阈值族/OTSU/自适应/双阈值 LUT 分段 + 统一反转，输出 1 通道
 int Image2DAlg_Binarize(const Image2DAlg_Image* in, int mode,
                         double thresh, double thresh2, double maxval, double mid_val,
                         int block_size, double C, int invert, Image2DAlg_Image* out) {
@@ -286,6 +290,7 @@ int Image2DAlg_Binarize(const Image2DAlg_Image* in, int mode,
     }
 }
 
+// 模糊 / 降噪（method 0 高斯 / 1 中值 / 2 双边；4ch 双边拆 BGR 保 alpha），输出同输入通道
 int Image2DAlg_Blur(const Image2DAlg_Image* in, int method, int ksize, double sigma1,
                     double sigma2, Image2DAlg_Image* out) {
     cv::Mat src;
@@ -319,6 +324,7 @@ int Image2DAlg_Blur(const Image2DAlg_Image* in, int method, int ksize, double si
     }
 }
 
+// 形态学（op 0~6 / shape 0~2）：逐次迭代就地处理，输出同输入通道
 int Image2DAlg_Morphology(const Image2DAlg_Image* in, int op, int shape, int ksize,
                           int iterations, Image2DAlg_Image* out) {
     cv::Mat src;
@@ -346,6 +352,7 @@ int Image2DAlg_Morphology(const Image2DAlg_Image* in, int op, int shape, int ksi
     }
 }
 
+// Canny 边缘检测：彩色先转灰度，输出 1 通道 0/255
 int Image2DAlg_Canny(const Image2DAlg_Image* in, double threshold1, double threshold2,
                      Image2DAlg_Image* out) {
     cv::Mat src;
@@ -360,6 +367,7 @@ int Image2DAlg_Canny(const Image2DAlg_Image* in, double threshold1, double thres
     }
 }
 
+// Sobel 梯度：CV_16S 求导后 |梯度| 缩放 0~255，输出 1 通道
 int Image2DAlg_Sobel(const Image2DAlg_Image* in, int dx, int dy, int ksize,
                      Image2DAlg_Image* out) {
     cv::Mat src;
@@ -375,6 +383,7 @@ int Image2DAlg_Sobel(const Image2DAlg_Image* in, int dx, int dy, int ksize,
     }
 }
 
+// 缩放：interpolation 透传 cv::InterpolationFlags，输出通道同输入
 int Image2DAlg_Resize(const Image2DAlg_Image* in, int out_width, int out_height,
                       int interpolation, Image2DAlg_Image* out) {
     cv::Mat src;
@@ -390,6 +399,7 @@ int Image2DAlg_Resize(const Image2DAlg_Image* in, int out_width, int out_height,
     }
 }
 
+// 裁剪 ROI：越界钳制到图内，空结果 → -3，输出通道同输入
 int Image2DAlg_Crop(const Image2DAlg_Image* in, int x, int y, int width, int height,
                     Image2DAlg_Image* out) {
     cv::Mat src;
@@ -407,6 +417,7 @@ int Image2DAlg_Crop(const Image2DAlg_Image* in, int x, int y, int width, int hei
     }
 }
 
+// 旋转：绕图像中心 getRotationMatrix2D + warpAffine，输出与原图同尺寸（越界填黑）
 int Image2DAlg_Rotate(const Image2DAlg_Image* in, double angle, double scale,
                       int interpolation, Image2DAlg_Image* out) {
     cv::Mat src;
@@ -423,6 +434,7 @@ int Image2DAlg_Rotate(const Image2DAlg_Image* in, double angle, double scale,
     }
 }
 
+// HSV 阈值分割（wrap 版）：h_lo > h_hi 按环绕区间 [h_lo,180]∪[0,h_hi] 取并集
 int Image2DAlg_HSVThresholdWrap(const Image2DAlg_Image* in, double h_lo, double h_hi,
                                 double s_lo, double s_hi, double v_lo, double v_hi,
                                 Image2DAlg_Image* out) {
@@ -454,6 +466,7 @@ int Image2DAlg_HSVThresholdWrap(const Image2DAlg_Image* in, double h_lo, double 
     }
 }
 
+// 仿射变换：M 为 src→dst 前向映射（2x3 行主序），越界填黑，输出通道同输入
 int Image2DAlg_WarpAffine(const Image2DAlg_Image* in, const double* m,
                           int out_width, int out_height, int interpolation,
                           Image2DAlg_Image* out) {
@@ -473,6 +486,7 @@ int Image2DAlg_WarpAffine(const Image2DAlg_Image* in, const double* m,
     }
 }
 
+// 透视变换：M 为 3x3 行主序前向映射，越界填黑，输出通道同输入
 int Image2DAlg_WarpPerspective(const Image2DAlg_Image* in, const double* m,
                                int out_width, int out_height, int interpolation,
                                Image2DAlg_Image* out) {
@@ -491,6 +505,7 @@ int Image2DAlg_WarpPerspective(const Image2DAlg_Image* in, const double* m,
     }
 }
 
+// 灰度增强（method 0 全局均衡输出 1 通道 / 1 CLAHE：彩色走 Lab 亮度通道、4ch 保 alpha）
 int Image2DAlg_Enhance(const Image2DAlg_Image* in, int method, double clip_limit,
                        int tile_size, Image2DAlg_Image* out) {
     cv::Mat src;
@@ -577,6 +592,7 @@ int RunConnectedComponents(const cv::Mat& src, int connectivity, int min_area, i
     return 0;
 }
 
+// 连通域统计：二值语义（非零为前景），面积过滤 [min_area, max_area]（max<=0 不设上限）
 int Image2DAlg_ConnectedComponents(const Image2DAlg_Image* in, int connectivity,
                                    int min_area, int max_area,
                                    Image2DAlg_Blob** out_blobs, int* out_count) {
@@ -592,6 +608,7 @@ int Image2DAlg_ConnectedComponents(const Image2DAlg_Image* in, int connectivity,
     }
 }
 
+// 连通域统计（ROI 版）：ROI 内统计，bbox 左上角与质心平移回全图坐标系
 int Image2DAlg_ConnectedComponentsROI(const Image2DAlg_Image* in, int roi_x, int roi_y,
                                       int roi_w, int roi_h, int connectivity,
                                       int min_area, int max_area,
@@ -675,6 +692,7 @@ int RunAnalyzeContours(const cv::Mat& src, int external_only, int min_area,
     return 0;
 }
 
+// 轮廓测量：一次组装面积/周长/圆度/包围盒/质心/最小外接矩形/最小外接圆
 int Image2DAlg_AnalyzeContours(const Image2DAlg_Image* in, int external_only, int min_area,
                                Image2DAlg_ContourInfo** out_contours, int* out_count) {
     cv::Mat src;
@@ -687,6 +705,7 @@ int Image2DAlg_AnalyzeContours(const Image2DAlg_Image* in, int external_only, in
     }
 }
 
+// 轮廓测量（ROI 版）：ROI 内提取轮廓，各几何量坐标平移回全图坐标系
 int Image2DAlg_AnalyzeContoursROI(const Image2DAlg_Image* in, int roi_x, int roi_y,
                                   int roi_w, int roi_h, int external_only, int min_area,
                                   Image2DAlg_ContourInfo** out_contours, int* out_count) {
@@ -715,6 +734,7 @@ int RunMatchTemplate(const cv::Mat& img, const cv::Mat& tpl, int method,
     return 0;
 }
 
+// 模板匹配：两图通道一致 + 模板不大于图像校验，输出最佳左上角与得分
 int Image2DAlg_MatchTemplate(const Image2DAlg_Image* image, const Image2DAlg_Image* templ,
                              int method, double* out_score, int* out_x, int* out_y) {
     cv::Mat img, tpl;
@@ -731,6 +751,7 @@ int Image2DAlg_MatchTemplate(const Image2DAlg_Image* image, const Image2DAlg_Ima
     }
 }
 
+// 模板匹配（ROI 版）：仅 ROI 内匹配，命中左上角平移回全图坐标系
 int Image2DAlg_MatchTemplateROI(const Image2DAlg_Image* image,
                                 int roi_x, int roi_y, int roi_w, int roi_h,
                                 const Image2DAlg_Image* templ, int method,
@@ -755,6 +776,7 @@ void Image2DAlg_FreeBlobs(Image2DAlg_Blob* blobs) {
     free(blobs);
 }
 
+// 多目标圆拟合：二值前景逐外轮廓 Kåsa 拟合 + 半径过滤；subpixel 启用梯度亚像素细化
 int Image2DAlg_FitCirclesFromBinary(const Image2DAlg_Image* in,
                                     int min_area, int max_area,
                                     double min_r, double max_r, int subpixel,
@@ -813,6 +835,7 @@ int Image2DAlg_FitCirclesFromBinary(const Image2DAlg_Image* in,
     }
 }
 
+// 形状相似度（Hu 矩距离）：点集按像素取整后 matchShapes，method 1/2/3
 int Image2DAlg_MatchShapes(const float* xy1, int count1, const float* xy2, int count2,
                            int method, double* out_score) {
     if (!xy1 || !xy2 || !out_score) return -1;
@@ -835,6 +858,7 @@ int Image2DAlg_MatchShapes(const float* xy1, int count1, const float* xy2, int c
     }
 }
 
+// 凸性缺陷：点序自适应归一（顺时针先反转），返回索引统一映射回输入点序
 int Image2DAlg_ConvexityDefects(const float* xy, int count,
                                 Image2DAlg_Defect** out_defects, int* out_count) {
     if (!xy || !out_defects || !out_count) return -1;
@@ -887,6 +911,7 @@ int Image2DAlg_ConvexityDefects(const float* xy, int count,
     }
 }
 
+// 多尺度模板匹配：步进缩放模板逐一匹配，取跨尺度最佳位置/得分/尺度
 int Image2DAlg_MatchTemplateMulti(const Image2DAlg_Image* image, const Image2DAlg_Image* templ,
                                   int method, double scale_lo, double scale_hi, double scale_step,
                                   double* out_score, int* out_x, int* out_y, double* out_scale) {
@@ -937,6 +962,7 @@ int Image2DAlg_MatchTemplateMulti(const Image2DAlg_Image* image, const Image2DAl
     }
 }
 
+// 带掩膜模板匹配：仅统计 mask 非零区域（method 限 0/3，掩膜 1 通道同模板尺寸）
 int Image2DAlg_MatchTemplateMasked(const Image2DAlg_Image* image, const Image2DAlg_Image* templ,
                                    const Image2DAlg_Image* mask, int method,
                                    double* out_score, int* out_x, int* out_y) {
@@ -963,6 +989,7 @@ int Image2DAlg_MatchTemplateMasked(const Image2DAlg_Image* image, const Image2DA
     }
 }
 
+// 旋转模板搜索：逐角度旋转匹配取全局最优，输出模板中心落点（亚像素）与命中角度
 int Image2DAlg_MatchTemplateRotated(const Image2DAlg_Image* image, const Image2DAlg_Image* templ,
                                     double angle_start, double angle_end, double angle_step,
                                     int method, double* out_score, double* out_cx,
@@ -1011,6 +1038,7 @@ int RunFindAllMatches(const cv::Mat& img, const cv::Mat& tpl, int method,
     return 0;
 }
 
+// 多目标模板匹配：按得分从优到劣提取至多 max_matches 个目标（NMS 去重）
 int Image2DAlg_FindAllMatches(const Image2DAlg_Image* image, const Image2DAlg_Image* templ,
                               int method, double score_threshold, int max_matches, int nms_radius,
                               Image2DAlg_Match** out_matches, int* out_count) {
@@ -1029,6 +1057,7 @@ int Image2DAlg_FindAllMatches(const Image2DAlg_Image* image, const Image2DAlg_Im
     }
 }
 
+// 多目标模板匹配（ROI 版）：NMS 在 ROI 内进行，命中左上角平移回全图坐标系
 int Image2DAlg_FindAllMatchesROI(const Image2DAlg_Image* image,
                                  int roi_x, int roi_y, int roi_w, int roi_h,
                                  const Image2DAlg_Image* templ, int method,
@@ -1052,6 +1081,7 @@ int Image2DAlg_FindAllMatchesROI(const Image2DAlg_Image* image,
     }
 }
 
+// 多尺度 × 多角度组合模板匹配：每尺度做旋转搜索，取跨尺度全局最优
 int Image2DAlg_MatchTemplateEx(const Image2DAlg_Image* image, const Image2DAlg_Image* templ,
                                int method, double scale_lo, double scale_hi, double scale_step,
                                double angle_lo, double angle_hi, double angle_step,
@@ -1101,6 +1131,7 @@ int Image2DAlg_MatchTemplateEx(const Image2DAlg_Image* image, const Image2DAlg_I
     }
 }
 
+// 金字塔粗搜提速版旋转+尺度模板匹配：顶层全范围粗搜 → 逐级回原图邻域精化
 int Image2DAlg_MatchTemplatePyramid(const Image2DAlg_Image* image, const Image2DAlg_Image* templ,
                                     int method, double scale_lo, double scale_hi,
                                     double scale_step, double angle_lo, double angle_hi,
@@ -1195,6 +1226,7 @@ void Image2DAlg_FreeCircles(Image2DAlg_CircleFit* circles) {
     free(circles);
 }
 
+// 亚像素模板匹配：整像素峰 + 三分点抛物线插值（±0.5 像素修正）
 int Image2DAlg_MatchTemplateSubPix(const Image2DAlg_Image* image,
                                    const Image2DAlg_Image* templ, int method,
                                    double* out_score, double* out_x, double* out_y) {
@@ -1217,6 +1249,7 @@ int Image2DAlg_MatchTemplateSubPix(const Image2DAlg_Image* image,
     }
 }
 
+// 多目标 × 旋转 × 尺度阵列全检：每 (scale, angle) 组合多目标提取，跨组合全局 NMS
 int Image2DAlg_FindAllMatchesEx(const Image2DAlg_Image* image, const Image2DAlg_Image* templ,
                                 int method, double score_threshold, int max_matches,
                                 int nms_radius, double scale_lo, double scale_hi,
@@ -1348,6 +1381,7 @@ int RunHoughLines(const cv::Mat& src, double rho, double theta_deg, int threshol
     return 0;
 }
 
+// 概率霍夫直线检测：theta_deg 内部转弧度，线段端点数组输出
 int Image2DAlg_HoughLinesP(const Image2DAlg_Image* in,
                            double rho, double theta_deg, int threshold,
                            int min_line_length, int max_line_gap,
@@ -1364,6 +1398,7 @@ int Image2DAlg_HoughLinesP(const Image2DAlg_Image* in,
     }
 }
 
+// 概率霍夫直线（ROI 版）：ROI 内检测，线段端点平移回全图坐标系
 int Image2DAlg_HoughLinesPROI(const Image2DAlg_Image* in,
                               int roi_x, int roi_y, int roi_w, int roi_h,
                               double rho, double theta_deg, int threshold,
@@ -1406,6 +1441,7 @@ int RunHoughCircles(const cv::Mat& src, double dp, double min_dist, double param
     return 0;
 }
 
+// 霍夫圆检测（HOUGH_GRADIENT）：不做预模糊，锐利二值图由调用方先接 Blur
 int Image2DAlg_HoughCircles(const Image2DAlg_Image* in,
                             double dp, double min_dist, double param1, double param2,
                             double min_r, double max_r,
@@ -1422,6 +1458,7 @@ int Image2DAlg_HoughCircles(const Image2DAlg_Image* in,
     }
 }
 
+// 霍夫圆检测（ROI 版）：ROI 内检测，圆心平移回全图坐标系
 int Image2DAlg_HoughCirclesROI(const Image2DAlg_Image* in,
                                int roi_x, int roi_y, int roi_w, int roi_h,
                                double dp, double min_dist, double param1, double param2,
@@ -1449,6 +1486,7 @@ void Image2DAlg_FreeCirclesHough(Image2DAlg_HoughCircle* circles) {
     free(circles);
 }
 
+// 区域灰度统计：ROI 钳制（w/h <= 0 = 全图），彩色先转灰度，输出 mean/stddev/min/max
 int Image2DAlg_RegionStats(const Image2DAlg_Image* in,
                            int roi_x, int roi_y, int roi_w, int roi_h,
                            Image2DAlg_GrayStats* out) {
@@ -1474,6 +1512,7 @@ int Image2DAlg_RegionStats(const Image2DAlg_Image* in,
     }
 }
 
+// 灰度直方图：256 bins 逐级计数写入调用方的 int[256]，彩色先转灰度
 int Image2DAlg_Histogram(const Image2DAlg_Image* in, int out_hist[256]) {
     cv::Mat src;
     if (int rc = Wrap(in, src)) return rc;
@@ -1488,6 +1527,7 @@ int Image2DAlg_Histogram(const Image2DAlg_Image* in, int out_hist[256]) {
     }
 }
 
+// 直方图相似度（cv::compareHist）：method 0~3，越界 → -3
 int Image2DAlg_CompareHist(const int* hist1, const int* hist2, int method, double* out_score) {
     if (!hist1 || !hist2 || !out_score) return -1;
     if (method < 0 || method > 3) return -3;   // cv::HISTCMP_* 枚举
@@ -1500,6 +1540,7 @@ int Image2DAlg_CompareHist(const int* hist1, const int* hist2, int method, doubl
     }
 }
 
+// 轮廓原始点集导出：扁平 xy + 每条轮廓起始点索引表（供宿主绘制/二次处理）
 int Image2DAlg_ContourPoints(const Image2DAlg_Image* in,
                              int external_only, int min_area,
                              float** out_xy, int* out_points,
@@ -1558,6 +1599,7 @@ void Image2DAlg_FreeContourPoints(float* xy, int* offsets) {
     free(offsets);
 }
 
+// HSV 阈值分割：inRange 0/255 掩膜；4 通道先去 alpha，灰度图 → -3
 int Image2DAlg_HSVThreshold(const Image2DAlg_Image* in, double h_lo, double h_hi,
                             double s_lo, double s_hi, double v_lo, double v_hi,
                             Image2DAlg_Image* out) {
@@ -1582,6 +1624,7 @@ int Image2DAlg_HSVThreshold(const Image2DAlg_Image* in, double h_lo, double h_hi
     }
 }
 
+// 批板差分：两图逐像素差的绝对值（尺寸与通道必须一致）
 int Image2DAlg_AbsDiff(const Image2DAlg_Image* in1, const Image2DAlg_Image* in2,
                        Image2DAlg_Image* out) {
     cv::Mat a, b;
@@ -1598,6 +1641,7 @@ int Image2DAlg_AbsDiff(const Image2DAlg_Image* in1, const Image2DAlg_Image* in2,
     }
 }
 
+// 最小二乘圆拟合（Kåsa 代数法 + SVD）：无解 / r²<=0 → -3，rms 逐点复算
 int Image2DAlg_FitCircle(const float* xy, int count, Image2DAlg_CircleFit* out) {
     if (!xy || !out) return -1;
     if (count < 3) return -3;
@@ -1632,6 +1676,7 @@ int Image2DAlg_FitCircle(const float* xy, int count, Image2DAlg_CircleFit* out) 
     }
 }
 
+// 直线拟合（DIST_L2）：整数点接口（内部按像素取整），rms = 点到直线叉积模 RMS
 int Image2DAlg_FitLine(const float* xy, int count, Image2DAlg_LineFit* out) {
     if (!xy || !out) return -1;
     if (count < 2) return -3;
@@ -1660,6 +1705,7 @@ int Image2DAlg_FitLine(const float* xy, int count, Image2DAlg_LineFit* out) {
     }
 }
 
+// 圆拟合高精度版：ImageProcessor::fitCircle（Kåsa 初值 + GN 精化），共线/近共线 → -3
 int Image2DAlg_FitCircleEx(const float* xy, int count, Image2DAlg_CircleFit* out) {
     if (!xy || !out) return -1;
     if (count < 3) return -3;
@@ -1681,6 +1727,7 @@ int Image2DAlg_FitCircleEx(const float* xy, int count, Image2DAlg_CircleFit* out
     }
 }
 
+// 圆拟合 RANSAC 抗外点：threshold 内点判定（<=0 → -3），内点索引可选用 malloc 返回
 int Image2DAlg_FitCircleRobust(const float* xy, int count, double threshold, int max_iters,
                                unsigned int seed, Image2DAlg_CircleFit* out,
                                int** out_inliers, int* out_inlier_count) {
@@ -1717,6 +1764,7 @@ int Image2DAlg_FitCircleRobust(const float* xy, int count, double threshold, int
     }
 }
 
+// 椭圆拟合（cv::fitEllipse 代数法）：整数点接口（内部按像素取整），count >= 5
 int Image2DAlg_FitEllipse(const float* xy, int count, Image2DAlg_EllipseFit* out) {
     if (!xy || !out) return -1;
     if (count < 5) return -3;
@@ -1739,6 +1787,7 @@ int Image2DAlg_FitEllipse(const float* xy, int count, Image2DAlg_EllipseFit* out
     }
 }
 
+// 多目标椭圆拟合：二值前景逐外轮廓 fitEllipse + 全轴长（较大者）过滤
 int Image2DAlg_FitEllipsesFromBinary(const Image2DAlg_Image* in,
                                      int min_area, int max_area,
                                      double min_axis, double max_axis,
@@ -1792,6 +1841,7 @@ void Image2DAlg_FreeEllipses(Image2DAlg_EllipseFit* ellipses) {
     free(ellipses);
 }
 
+// 最小外接矩形拟合（旋转矩形）：整数点接口，零面积退化 → -3
 int Image2DAlg_FitRect(const float* xy, int count, Image2DAlg_RectFit* out) {
     if (!xy || !out) return -1;
     if (count < 3) return -3;
@@ -1814,6 +1864,7 @@ int Image2DAlg_FitRect(const float* xy, int count, Image2DAlg_RectFit* out) {
     }
 }
 
+// 多项式拟合 y = Σ coef[i]·x^i（degree 1~5，SVD 最小二乘），升幂系数 + rms
 int Image2DAlg_FitPoly(const float* xy, int count, int degree, Image2DAlg_PolyFit* out) {
     if (!xy || !out) return -1;
     if (degree < 1 || degree > 5) return -3;
@@ -1856,7 +1907,8 @@ int Image2DAlg_FitPoly(const float* xy, int count, int degree, Image2DAlg_PolyFi
 
 // ---------------- 特征点查找（cv 直接调用：ImageProcessor 未封装 cornerHarris/ORB） ----------------
 
-// 亚像素细化公共步骤：cornerSubPix + 失败防护（细化失败保持原位置）
+// 亚像素细化公共步骤：cornerSubPix（固定 5x5 窗）+ 兜底防护
+//（异常/越界结果仅做负坐标钳 0——NaN 与右/下越界坐标不会被还原，防护不完整）
 void RefineSubPix(const cv::Mat& gray, std::vector<cv::Point2f>& pts) {
     cv::cornerSubPix(gray, pts, cv::Size(5, 5), cv::Size(-1, -1),
                      cv::TermCriteria(cv::TermCriteria::EPS | cv::TermCriteria::MAX_ITER, 30, 0.03));
@@ -1867,6 +1919,7 @@ void RefineSubPix(const cv::Mat& gray, std::vector<cv::Point2f>& pts) {
                                  std::lround(pts[i].y) < 0 ? 0 : pts[i].y);
 }
 
+// Harris 角点：相对最大响应比例阈值 + 3x3 膨胀 NMS，subpix 走亚像素细化
 int Image2DAlg_HarrisCorners(const Image2DAlg_Image* in, int block_size, int ksize, double k,
                              double thresh_ratio, int subpix,
                              Image2DAlg_Point2f** out_points, int* out_count) {
@@ -1909,6 +1962,7 @@ int Image2DAlg_HarrisCorners(const Image2DAlg_Image* in, int block_size, int ksi
     }
 }
 
+// Shi-Tomasi 角点（goodFeaturesToTrack）：质量降序、内置最小间距 NMS
 int Image2DAlg_GoodFeatures(const Image2DAlg_Image* in, int max_corners,
                             double quality_level, double min_distance, int subpix,
                             Image2DAlg_Point2f** out_points, int* out_count) {
@@ -1938,6 +1992,7 @@ int Image2DAlg_GoodFeatures(const Image2DAlg_Image* in, int max_corners,
     }
 }
 
+// 角点亚像素细化：win_size 仅校验（>= 3），实际固定 5x5 求解窗（见 api.h 说明）
 int Image2DAlg_CornerSubPix(const Image2DAlg_Image* in,
                             const Image2DAlg_Point2f* pts, int count,
                             int win_size, Image2DAlg_Point2f** out_points) {
@@ -1967,6 +2022,7 @@ int Image2DAlg_CornerSubPix(const Image2DAlg_Image* in,
 
 // ---------------- 多边形拟合 / 多目标旋转矩形 ----------------
 
+// 轮廓顶点逼近（Douglas-Peucker）：整数点接口，逼近结果 < 3 顶点 → -3
 int Image2DAlg_ApproxPolyDP(const float* xy, int count, double epsilon,
                             int closed, float** out_xy, int* out_count) {
     if (!xy || !out_xy || !out_count) return -1;
@@ -1997,6 +2053,7 @@ int Image2DAlg_ApproxPolyDP(const float* xy, int count, double epsilon,
     }
 }
 
+// 多目标旋转矩形拟合：二值前景逐外轮廓 minAreaRect + 面积过滤
 int Image2DAlg_FitRectsFromBinary(const Image2DAlg_Image* in,
                                   int min_area, int max_area,
                                   Image2DAlg_RectFit** out_rects, int* out_count) {
@@ -2044,6 +2101,8 @@ void Image2DAlg_FreeRectFits(Image2DAlg_RectFit* rects) {
 
 // ---------------- ORB 特征对位（cv features2d/calib3d 直接调用） ----------------
 
+// ORB 特征对位一站式：检测+匹配（Hamming kNN + Lowe 比率）+ RANSAC 全仿射
+//（edgeThreshold 按小图收紧到 8），m 为 in1 → in2 的 2x3 行主序
 int Image2DAlg_ORBAlign(const Image2DAlg_Image* in1, const Image2DAlg_Image* in2,
                         int n_features, double ratio, double m[6],
                         Image2DAlg_OrbMatch** out_matches, int* out_count, int* out_inliers) {
@@ -2121,6 +2180,7 @@ void Image2DAlg_FreePoint2f(Image2DAlg_Point2f* pts) {
 
 // ---------------- 特征链路拆分（2.1.0：检测/描述/匹配/几何估计可独立复用，与 ORBAlign 同风格） ----------------
 
+// FAST 角点检测：threshold <= 0 → -3，无检出属正常（NULL/0/返回 0）
 int Image2DAlg_FastFeatures(const Image2DAlg_Image* in, int threshold, int nonmax_suppression,
                             Image2DAlg_Point2f** out_points, int* out_count) {
     cv::Mat src;
@@ -2217,6 +2277,8 @@ int MatchDescriptorsLowe(const cv::Mat& d1, const cv::Mat& d2, bool is_float, do
     return 0;
 }
 
+// 关键点描述子计算：复制边框扩图（margin 64）保证贴边点确定出描述子，
+// 越界点在清零 out 之前拦截 → -2（保护调用方未释放的旧缓冲）
 int Image2DAlg_ComputeDescriptors(const Image2DAlg_Image* in,
                                   const Image2DAlg_Point2f* pts, int count,
                                   int type, int n_features,
@@ -2282,6 +2344,8 @@ void Image2DAlg_FreeDescriptors(Image2DAlg_Descriptors* d) {
     d->fdata = nullptr;
 }
 
+// 描述子匹配：BFMatcher kNN(k=2) + Lowe 比率（二进制 Hamming / 浮点 L2），
+// 比率测试后 < 2 对 → -2
 int Image2DAlg_MatchFeatures(const Image2DAlg_Descriptors* d1,
                              const Image2DAlg_Descriptors* d2,
                              const Image2DAlg_Point2f* pts1,
@@ -2337,6 +2401,7 @@ void MatchPointsOf(const Image2DAlg_OrbMatch* matches, int count,
     }
 }
 
+// 部分仿射估计（4 DOF，estimateAffinePartial2D + RANSAC）：m 为 in1 → in2 的 2x3
 int Image2DAlg_EstimateAffinePartial(const Image2DAlg_OrbMatch* matches,
                                      int count, double ransac_reproj_threshold,
                                      double m[6], int* out_inliers) {
@@ -2362,6 +2427,7 @@ int Image2DAlg_EstimateAffinePartial(const Image2DAlg_OrbMatch* matches,
     }
 }
 
+// 单应矩阵估计（findHomography + RANSAC）：h 为 in1 → in2 的 3x3 行主序
 int Image2DAlg_FindHomography(const Image2DAlg_OrbMatch* matches,
                               int count, double ransac_reproj_threshold,
                               double h[9], int* out_inliers) {
@@ -2390,6 +2456,7 @@ int Image2DAlg_FindHomography(const Image2DAlg_OrbMatch* matches,
 
 // ---------------- 多目标直线拟合（板边 / 边缘线测量） ----------------
 
+// 多目标直线拟合：二值前景逐外轮廓 DIST_L2 拟合 + 投影跨度过滤，rms 为直线度指标
 int Image2DAlg_FitLinesFromBinary(const Image2DAlg_Image* in,
                                   int min_area, int max_area, double min_length,
                                   Image2DAlg_LineFit** out_lines, int* out_count) {
@@ -2503,6 +2570,7 @@ int DetectAndDescribeFeatures(const Image2DAlg_Image* in, int type, int n_featur
     }
 }
 
+// BRISK 特征（检测 + 描述一次完成，type 1）：委托 DetectAndDescribeFeatures
 int Image2DAlg_BriskFeatures(const Image2DAlg_Image* in, int n_features,
                              double contrast_threshold,
                              Image2DAlg_Point2f** out_points, int* out_count,
@@ -2511,6 +2579,7 @@ int Image2DAlg_BriskFeatures(const Image2DAlg_Image* in, int n_features,
                                      out_points, out_count, out_desc);
 }
 
+// AKAZE 特征（检测 + 描述一次完成，type 2）：委托 DetectAndDescribeFeatures
 int Image2DAlg_AkazeFeatures(const Image2DAlg_Image* in, int n_features,
                              double contrast_threshold,
                              Image2DAlg_Point2f** out_points, int* out_count,
@@ -2519,6 +2588,7 @@ int Image2DAlg_AkazeFeatures(const Image2DAlg_Image* in, int n_features,
                                      out_points, out_count, out_desc);
 }
 
+// SIFT 特征（检测 + 描述一次完成，type 3 浮点 128 维）：委托 DetectAndDescribeFeatures
 int Image2DAlg_SiftFeatures(const Image2DAlg_Image* in, int n_features,
                             double contrast_threshold,
                             Image2DAlg_Point2f** out_points, int* out_count,
@@ -2527,6 +2597,8 @@ int Image2DAlg_SiftFeatures(const Image2DAlg_Image* in, int n_features,
                                      out_points, out_count, out_desc);
 }
 
+// 斑点检测（SimpleBlobDetector）：四个过滤参数按接口约定构建（<= 0 显式关闭），
+// 其余用默认（暗斑 / 阈值 50~220 步进 10 / 惯性比 0.1 / 重复性 2）
 int Image2DAlg_BlobDetect(const Image2DAlg_Image* in, double min_area, double max_area,
                           double min_circularity, double min_convexity,
                           Image2DAlg_BlobFeature** out_blobs, int* out_count) {
@@ -2590,6 +2662,7 @@ void Image2DAlg_FreeBlobFeatures(Image2DAlg_BlobFeature* blobs) {
     free(blobs);
 }
 
+// 一站式检测 + 描述 + 匹配（ORBAlign 泛化版，type 0~3 四选一算子工厂）
 int Image2DAlg_DetectAndMatch(const Image2DAlg_Image* in1, const Image2DAlg_Image* in2,
                               int type, int n_features, double ratio,
                               Image2DAlg_OrbMatch** out_matches, int* out_count) {
@@ -2633,6 +2706,7 @@ int Image2DAlg_DetectAndMatch(const Image2DAlg_Image* in1, const Image2DAlg_Imag
 
 // ---------------- 2.2.0：跟踪、配准与立体（video / calib3d 直接调用） ----------------
 
+// 金字塔 LK 光流跟踪：out_status 为调用方预分配的一级指针缓冲（count 字节）
 int Image2DAlg_CalcOpticalFlowPyrLK(const Image2DAlg_Image* prev, const Image2DAlg_Image* next,
                                     const Image2DAlg_Point2f* pts, int count,
                                     int win_size, int max_level,
@@ -2672,6 +2746,8 @@ int Image2DAlg_CalcOpticalFlowPyrLK(const Image2DAlg_Image* prev, const Image2DA
     }
 }
 
+// ECC 图像对齐：API 枚举 0/1/2 映射 cv::MOTION_*（本 API 不暴露欧氏模型），
+// 不收敛/相关性 < 0.5 → -2
 int Image2DAlg_FindTransformECC(const Image2DAlg_Image* templ, const Image2DAlg_Image* input,
                                 int motion_type, int max_iters, double epsilon,
                                 double m[9], double* out_correlation) {
@@ -2719,6 +2795,7 @@ int Image2DAlg_FindTransformECC(const Image2DAlg_Image* templ, const Image2DAlg_
     }
 }
 
+// 相位相关平移估计：灰度 + CV_32F + 默认窗（noArray），输出亚像素 (dx,dy) 与响应
 int Image2DAlg_PhaseCorrelate(const Image2DAlg_Image* a, const Image2DAlg_Image* b,
                               double* out_dx, double* out_dy, double* out_response) {
     cv::Mat ma, mb;
@@ -2742,6 +2819,7 @@ int Image2DAlg_PhaseCorrelate(const Image2DAlg_Image* a, const Image2DAlg_Image*
     }
 }
 
+// 双目 SGBM 视差：输出 8U 整数视差（CV_16S/16 四舍五入），无效视差标记显式比对 → 0
 int Image2DAlg_StereoMatch(const Image2DAlg_Image* left, const Image2DAlg_Image* right,
                            int min_disparity, int num_disparities, int block_size,
                            Image2DAlg_Image* out_disparity) {
@@ -2792,6 +2870,7 @@ int Image2DAlg_StereoMatch(const Image2DAlg_Image* left, const Image2DAlg_Image*
     }
 }
 
+// 2D-3D 位姿估计（solvePnP 默认迭代法）：dist_count 非 0/4/5/8/12/14 显式拦截 -3
 int Image2DAlg_SolvePnP(const double* object_points, const Image2DAlg_Point2f* image_points,
                         int count, const double camera_matrix[9],
                         const double* dist_coeffs, int dist_count,
@@ -2909,6 +2988,1110 @@ int Image2DAlg_DenoiseNLMeans(const Image2DAlg_Image* in, double h, double h_col
             cv::merge(out_ch, dst);
         }
         return CopyOut(dst, out);
+    } catch (const cv::Exception&) {
+        return -99;
+    }
+}
+
+// ---------------- 几何测量扩展（2.4.0 新增） ----------------
+
+// 距离变换：8U 单通道二值图透传，distance_type/mask_size/dst_type 组合校验
+int Image2DAlg_DistanceTransform(const Image2DAlg_Image* in, int distance_type,
+                                 int mask_size, int dst_type, Image2DAlg_Image* out) {
+    cv::Mat src;
+    if (int rc = Wrap(in, src)) return rc;
+    if (!out) return -1;
+    // 工业口径：仅 8U 单通道二值图（Wrap 已保证深度 8U，通道在此收敛为 1）
+    if (src.channels() != 1) return -3;
+    // distance_type：1 = DIST_L1 / 2 = DIST_L2 / 3 = DIST_C（与 cv 枚举同值直传）
+    if (distance_type != 1 && distance_type != 2 && distance_type != 3) return -3;
+    // mask_size：3/5 = 近似掩膜；0 = DIST_MASK_PRECISE（精确欧氏，仅 L2 支持）
+    if (mask_size != 0 && mask_size != 3 && mask_size != 5) return -3;
+    if (distance_type != 2 && mask_size != 3) return -3;
+    // dst_type：5 = CV_32F（浮点精确）/ 0 = CV_8U（整型近似）；PRECISE 仅浮点
+    if (dst_type != 0 && dst_type != 5) return -3;
+    if (mask_size == 0 && dst_type != 5) return -3;
+    try {
+        cv::Mat dst;
+        ImageProcessor::distanceTransform(src, dst, distance_type, mask_size, dst_type);
+        return CopyOut(dst, out);
+    } catch (const cv::Exception&) {
+        return -99;
+    }
+}
+
+// 泛洪填充：8U 单通道限定，内部拷贝工作副本后就地填充（不改调用方输入）
+int Image2DAlg_FloodFill(const Image2DAlg_Image* in, int seed_x, int seed_y,
+                         double new_val, double lo_diff, double up_diff,
+                         Image2DAlg_Image* out, int out_rect[4], int* out_filled) {
+    cv::Mat src;
+    if (int rc = Wrap(in, src)) return rc;
+    if (!out || !out_filled) return -1;
+    // 仅开放 8U 单通道：工业孔洞封闭场景为二值图，cv::floodFill 的多通道差值
+    // 语义无稳定口径（Wrap 已保证深度 8U）
+    if (src.channels() != 1) return -3;
+    if (seed_x < 0 || seed_y < 0 || seed_x >= src.cols || seed_y >= src.rows) return -3;
+    try {
+        // floodFill 就地修改，拷贝工作副本，不动调用方数据
+        cv::Mat work = src.clone();
+        cv::Rect rect;
+        const int filled = ImageProcessor::floodFill(work, nullptr, cv::Point(seed_x, seed_y),
+                                                     cv::Scalar(new_val),
+                                                     cv::Scalar::all(lo_diff),
+                                                     cv::Scalar::all(up_diff), &rect);
+        if (filled < 0) return -2;   // 底层约定 -1 = 填充失败
+        if (out_rect) {
+            out_rect[0] = rect.x;
+            out_rect[1] = rect.y;
+            out_rect[2] = rect.width;
+            out_rect[3] = rect.height;
+        }
+        *out_filled = filled;
+        return CopyOut(work, out);
+    } catch (const cv::Exception&) {
+        return -99;
+    }
+}
+
+// 任意重映射：map1/map2 为 CV_32F 位流契约（channels=1），按 (h,w,CV_32F) 零拷贝视图解读
+int Image2DAlg_Remap(const Image2DAlg_Image* in, const Image2DAlg_Image* map1,
+                     const Image2DAlg_Image* map2, int interpolation, Image2DAlg_Image* out) {
+    cv::Mat src;
+    if (int rc = Wrap(in, src)) return rc;
+    if (!map1 || !map2 || !out) return -1;
+    if (!map1->data || !map2->data || map1->width <= 0 || map1->height <= 0 ||
+        map2->width <= 0 || map2->height <= 0) return -1;
+    // 坐标图契约：channels == 1 且 data 为 CV_32F 位流（w*h 个连续 float，长度
+    // 由调用方保证）。不能走 Wrap（会把 data 当 8U 视图），按契约手工构造
+    if (map1->channels != 1 || map2->channels != 1) return -3;
+    if (map1->width != src.cols || map1->height != src.rows ||
+        map2->width != src.cols || map2->height != src.rows) return -3;
+    // 0 = INTER_NEAREST / 1 = INTER_LINEAR / 2 = INTER_CUBIC（与 cv 枚举同值直传）
+    if (interpolation != 0 && interpolation != 1 && interpolation != 2) return -3;
+    try {
+        cv::Mat m1(map1->height, map1->width, CV_32F, (void*)map1->data);
+        cv::Mat m2(map2->height, map2->width, CV_32F, (void*)map2->data);
+        cv::Mat dst;
+        ImageProcessor::remap(src, dst, m1, m2, interpolation);
+        return CopyOut(dst, out);
+    } catch (const cv::Exception&) {
+        return -99;
+    }
+}
+
+// 极坐标展开：flags 0/1 映射 cv::WARP_POLAR_*（原始 cv 值非 0/1，不直传）
+int Image2DAlg_WarpPolar(const Image2DAlg_Image* in, int dsize_w, int dsize_h,
+                         double center_x, double center_y, double max_radius,
+                         int flags, Image2DAlg_Image* out) {
+    cv::Mat src;
+    if (int rc = Wrap(in, src)) return rc;
+    if (!out) return -1;
+    if (dsize_w <= 0 || dsize_h <= 0) return -3;
+    if (!(max_radius > 0.0)) return -3;
+    // 0 = 线性极坐标 / 1 = 对数极坐标，映射为 cv 枚举（原始 cv 值非 0/1，不直传）
+    int cv_flags;
+    if (flags == 0) {
+        cv_flags = cv::WARP_POLAR_LINEAR;
+    } else if (flags == 1) {
+        cv_flags = cv::WARP_POLAR_LOG;
+    } else {
+        return -3;
+    }
+    try {
+        cv::Mat dst;
+        // 圆心不做越界校验（cv 允许圆心在图外）
+        ImageProcessor::warpPolar(src, dst, cv::Size(dsize_w, dsize_h),
+                                  cv::Point2f((float)center_x, (float)center_y),
+                                  max_radius, cv_flags);
+        return CopyOut(dst, out);
+    } catch (const cv::Exception&) {
+        return -99;
+    }
+}
+
+// 双轮廓 Hausdorff 距离（暴力 O(n·m) 双向最大-最小距离），浮点点集直传
+int Image2DAlg_ContourHausdorff(const float* xy_a, int count_a, const float* xy_b,
+                                int count_b, double* out_distance) {
+    if (!xy_a || !xy_b || !out_distance) return -1;
+    if (count_a < 1 || count_b < 1) return -3;
+    try {
+        std::vector<cv::Point2f> a, b;
+        a.reserve(count_a);
+        b.reserve(count_b);
+        for (int i = 0; i < count_a; ++i)
+            a.push_back(cv::Point2f(xy_a[i * 2], xy_a[i * 2 + 1]));
+        for (int i = 0; i < count_b; ++i)
+            b.push_back(cv::Point2f(xy_b[i * 2], xy_b[i * 2 + 1]));
+        *out_distance = ImageProcessor::contourHausdorff(a, b);
+        return 0;
+    } catch (const cv::Exception&) {
+        return -99;
+    }
+}
+
+// 批量圆拟合：按前缀偏移切片逐组拟合（threshold>0 RANSAC / <=0 最小二乘），
+// 失败组 valid=0 且结果字段置 0，返回值不承载成功组数
+int Image2DAlg_FitCircleBatch(const float* xy, const int* group_offsets, int group_count,
+                              double threshold, Image2DAlg_CircleFit* out_fits,
+                              unsigned char* out_valid, unsigned int seed, int max_iters) {
+    if (!xy || !group_offsets || !out_fits || !out_valid) return -1;
+    if (group_count <= 0) return -3;
+    // 前缀偏移合法性：0 起、单调不减（隐含各偏移非负）。末值 = 总点数，
+    // xy 覆盖到末值个点由调用方保证（本接口无总点数入参，末值超界无从校验）
+    if (group_offsets[0] != 0) return -3;
+    for (int k = 0; k < group_count; ++k)
+        if (group_offsets[k + 1] < group_offsets[k]) return -3;
+    try {
+        // 按 offsets 切片构建各独立点集（组 k 的点 = xy[off[k]*2 .. off[k+1]*2)）
+        std::vector<std::vector<cv::Point2f>> contours(group_count);
+        for (int k = 0; k < group_count; ++k) {
+            contours[k].reserve(group_offsets[k + 1] - group_offsets[k]);
+            for (int i = group_offsets[k]; i < group_offsets[k + 1]; ++i)
+                contours[k].push_back(cv::Point2f(xy[i * 2], xy[i * 2 + 1]));
+        }
+        std::vector<cv::Point2f> centers;
+        std::vector<double> radii, rmss;
+        std::vector<unsigned char> valid;
+        const int ok = ImageProcessor::fitCircleBatch(contours, threshold, centers, radii,
+                                                      rmss, valid, seed,
+                                                      max_iters < 1 ? 1000 : max_iters);
+        for (int k = 0; k < group_count; ++k) {
+            const bool good = (k < (int)valid.size()) && valid[k] != 0;
+            out_valid[k] = good ? 1 : 0;
+            if (good) {
+                out_fits[k].cx = centers[k].x;
+                out_fits[k].cy = centers[k].y;
+                out_fits[k].r = radii[k];
+                out_fits[k].rms = rmss[k];
+            } else {
+                // 失败组（< 3 点/退化）：valid = 0，结果字段置 0
+                out_fits[k].cx = 0.0;
+                out_fits[k].cy = 0.0;
+                out_fits[k].r = 0.0;
+                out_fits[k].rms = 0.0;
+            }
+        }
+        return 0;   // 0 成功（模块统一口径）；成功组数经 out_valid 统计
+    } catch (const cv::Exception&) {
+        return -99;
+    }
+}
+
+// ---------------- 对位拼接扩展（2.5.0 新增） ----------------
+
+// 批量局部相位配准：统一网格切瓦片逐块 phaseCorrelate，两段式容量契约
+int Image2DAlg_PhaseCorrelateBatch(const Image2DAlg_Image* ref, const Image2DAlg_Image* moved,
+                                   int tile_w, int tile_h,
+                                   double* out_dx, double* out_dy,
+                                   double* out_response, int* out_count) {
+    cv::Mat a, b;
+    if (!out_dx || !out_dy || !out_response || !out_count) return -1;
+    if (int rc = Wrap(ref, a)) return rc;
+    if (int rc = Wrap(moved, b)) return rc;
+    if (a.rows != b.rows || a.cols != b.cols || a.channels() != b.channels()) return -3;
+    // 瓦片尺寸落在 [16, 图宽/高]；网格整除向下取整，余数边缘条带裁掉
+    if (tile_w < 16 || tile_h < 16 || tile_w > a.cols || tile_h > a.rows) return -3;
+    const int cols = a.cols / tile_w;
+    const int rows = a.rows / tile_h;
+    const int tile_count = cols * rows;   // tile_w/h <= 图宽/高 保证 >= 1
+    // 两段式容量契约：容量不足 -> 报所需 tile_count，调用方扩容后重调
+    if (tile_count > *out_count) {
+        *out_count = tile_count;
+        return -3;
+    }
+    try {
+        // 瓦片起点 (c*tile_w, r*tile_h)，行主序 index = r*cols + c；
+        // 逐瓦片口径同 PhaseCorrelate：灰度 -> CV_32F -> phaseCorrelate（默认窗）
+        for (int r = 0; r < rows; ++r) {
+            for (int c = 0; c < cols; ++c) {
+                const cv::Rect tile(c * tile_w, r * tile_h, tile_w, tile_h);
+                cv::Mat f1, f2;
+                GrayOf(a(tile)).convertTo(f1, CV_32F);   // phaseCorrelate 要求 float
+                GrayOf(b(tile)).convertTo(f2, CV_32F);
+                double response = 0.0;
+                const cv::Point2d shift = cv::phaseCorrelate(f1, f2, cv::noArray(), &response);
+                const int index = r * cols + c;
+                out_dx[index] = shift.x;
+                out_dy[index] = shift.y;
+                out_response[index] = response;   // 低响应瓦片原样输出，调用方过滤
+            }
+        }
+        *out_count = tile_count;
+        return 0;
+    } catch (const cv::Exception&) {
+        return -99;
+    }
+}
+
+// 偏移重采样：dst(x,y) = src(x-dx, y-dy)，WARP_INVERSE_MAP 直接按 M 采样，越界补 0
+int Image2DAlg_OffsetRemap(const Image2DAlg_Image* in, double dx, double dy,
+                           int interpolation, Image2DAlg_Image* out) {
+    cv::Mat src;
+    if (int rc = Wrap(in, src)) return rc;
+    if (!out) return -1;
+    // 0 = INTER_NEAREST（掩膜/二值图）/ 1 = INTER_LINEAR（灰度/连续图）
+    if (interpolation != 0 && interpolation != 1) return -3;
+    try {
+        // dst(x,y) = src(x-dx, y-dy)：平移矩阵 M = (1,0,-dx / 0,1,-dy) 叠加
+        // WARP_INVERSE_MAP 使 cv 直接按 M 采样（dst(x,y) = src(M·[x,y,1]ᵀ)）——
+        // 不加该位 cv 会先对 M 求逆，方向相反。越界补 0
+        cv::Mat m = (cv::Mat_<double>(2, 3) << 1.0, 0.0, -dx, 0.0, 1.0, -dy);
+        const int flags = (interpolation == 0 ? cv::INTER_NEAREST : cv::INTER_LINEAR)
+                          | cv::WARP_INVERSE_MAP;
+        cv::Mat dst;
+        cv::warpAffine(src, dst, m, src.size(), flags, cv::BORDER_CONSTANT,
+                       cv::Scalar::all(0));
+        return CopyOut(dst, out);
+    } catch (const cv::Exception&) {
+        return -99;
+    }
+}
+
+// 掩膜平移复核：golden 掩膜最近邻平移采样后与 current 逐像素比对三计数
+int Image2DAlg_MaskShiftRecheck(const Image2DAlg_Image* golden_mask,
+                                const Image2DAlg_Image* current_mask,
+                                double dx, double dy,
+                                int* out_matched, int* out_new, int* out_missed) {
+    cv::Mat g, c;
+    if (!out_matched || !out_new || !out_missed) return -1;
+    if (int rc = Wrap(golden_mask, g)) return rc;
+    if (int rc = Wrap(current_mask, c)) return rc;
+    // 掩膜契约：8U 单通道（深度 8U 由 Wrap 保证，同 DistanceTransform 口径），
+    // 非 0 = 前景；两帧同尺寸
+    if (g.channels() != 1 || c.channels() != 1) return -3;
+    if (g.rows != c.rows || g.cols != c.cols) return -3;
+    try {
+        // shifted(x,y) = golden(x-dx, y-dy)：最近邻 + 越界补 0（掩膜不做亚像素
+        // 插值；平移口径同 OffsetRemap——M + WARP_INVERSE_MAP 直接按 M 采样）
+        cv::Mat m = (cv::Mat_<double>(2, 3) << 1.0, 0.0, -dx, 0.0, 1.0, -dy);
+        cv::Mat shifted;
+        cv::warpAffine(g, shifted, m, g.size(),
+                       cv::INTER_NEAREST | cv::WARP_INVERSE_MAP,
+                       cv::BORDER_CONSTANT, cv::Scalar::all(0));
+        int matched = 0, added = 0, missed = 0;
+        for (int y = 0; y < c.rows; ++y) {
+            const unsigned char* sr = shifted.ptr<unsigned char>(y);
+            const unsigned char* cr = c.ptr<unsigned char>(y);
+            for (int x = 0; x < c.cols; ++x) {
+                const bool s = sr[x] != 0;
+                const bool k = cr[x] != 0;
+                if (s && k) ++matched;          // 确认缺陷（预期偏移处复现）
+                else if (!s && k) ++added;      // 新增缺陷
+                else if (s && !k) ++missed;     // 消失缺陷
+            }
+        }
+        *out_matched = matched;
+        *out_new = added;
+        *out_missed = missed;
+        return 0;
+    } catch (const cv::Exception&) {
+        return -99;
+    }
+}
+
+// 两图拼接融合：next 按 floor(dx/dy) 放置，画布 = 两矩形并集包围盒，
+// 重叠区沿 X 线性渐变混合（单列重叠特例 0.5）
+int Image2DAlg_StitchBlend(const Image2DAlg_Image* base, const Image2DAlg_Image* next,
+                           double dx, double dy,
+                           int* out_origin_x, int* out_origin_y,
+                           Image2DAlg_Image* out) {
+    cv::Mat mb, mn;
+    if (!out || !out_origin_x || !out_origin_y) return -1;
+    if (int rc = Wrap(base, mb)) return rc;
+    if (int rc = Wrap(next, mn)) return rc;
+    if (mb.channels() != mn.channels()) return -3;   // 尺寸可不同，通道须一致
+    // next 的 (0,0) 放置在 base 坐标系 (floor(dx), floor(dy))（亚像素精拼先走
+    // OffsetRemap 预对齐）；画布 = 两矩形并集的包围盒，原点 = (min(0,fx), min(0,fy))
+    const int fx = (int)std::floor(dx);
+    const int fy = (int)std::floor(dy);
+    const int ox = std::min(0, fx);
+    const int oy = std::min(0, fy);
+    const int canvas_w = std::max(mb.cols, fx + mn.cols) - ox;
+    const int canvas_h = std::max(mb.rows, fy + mn.rows) - oy;
+    // 两图在画布中的可见矩形（base 的 (0,0) 落在画布 (0-origin) = out_origin）
+    const int bx = 0 - ox, by = 0 - oy;
+    const int nx = fx - ox, ny = fy - oy;
+    try {
+        cv::Mat canvas(canvas_h, canvas_w, mb.type(), cv::Scalar::all(0));
+        mb.copyTo(canvas(cv::Rect(bx, by, mb.cols, mb.rows)));
+        mn.copyTo(canvas(cv::Rect(nx, ny, mn.cols, mn.rows)));
+        // 重叠矩形（画布坐标）：列区间 [x0, x1)（x1 = 重叠终点边界）同时被两图
+        // 覆盖，沿 X 线性渐变；其余区域只有单一来源图（copyTo 已就位）。
+        // 矩形不相交时跳过混合
+        const int x0 = std::max(bx, nx);
+        const int x1 = std::min(bx + mb.cols, nx + mn.cols);
+        const int y0 = std::max(by, ny);
+        const int y1 = std::min(by + mb.rows, ny + mn.rows);
+        if (x1 > x0 && y1 > y0) {
+            // weight_base(x) = (x1−x)/(x1−x0)：起点列全 base（w=1）、沿 X 渐变
+            // 到 next 侧（终点列 w=1/W）；重叠宽 1 像素时公式退化为 w=1，
+            // 按规格特例取 0.5（base/next 各半）
+            const int wcols = x1 - x0;
+            const int ch = mb.channels();
+            std::vector<double> weight((size_t)wcols);
+            for (int i = 0; i < wcols; ++i)
+                weight[i] = (wcols == 1) ? 0.5
+                            : (double)(wcols - i) / (double)wcols;
+            for (int y = y0; y < y1; ++y) {
+                unsigned char* dr = canvas.ptr<unsigned char>(y);
+                const unsigned char* br = mb.ptr<unsigned char>(y - by);
+                const unsigned char* nr = mn.ptr<unsigned char>(y - ny);
+                for (int x = x0; x < x1; ++x) {
+                    const double w = weight[(size_t)(x - x0)];
+                    const double w2 = 1.0 - w;
+                    unsigned char* dp = dr + (size_t)x * ch;
+                    const unsigned char* bp = br + (size_t)(x - bx) * ch;
+                    const unsigned char* np = nr + (size_t)(x - nx) * ch;
+                    for (int k = 0; k < ch; ++k)
+                        dp[k] = cv::saturate_cast<unsigned char>(bp[k] * w + np[k] * w2);
+                }
+            }
+        }
+        *out_origin_x = -ox;   // base 的 (0,0) 在画布中的位置 = (0 − origin)
+        *out_origin_y = -oy;
+        return CopyOut(canvas, out);
+    } catch (const cv::Exception&) {
+        return -99;
+    }
+}
+
+// 模板复合仿射对位：多尺度×多角度模板匹配粗对位（TM_CCOEFF_NORMED，逐角度
+// 展开、越界角度跳过）→ golden warpAffine 到 current 帧 → ORB+RANSAC 精修，
+// M_total = M_local ∘ M_rough 合成 golden → current 的 2x3
+int Image2DAlg_TemplateAffineAlign(const Image2DAlg_Image* golden,
+                                   const Image2DAlg_Image* current,
+                                   double rough_scale_lo, double rough_scale_hi,
+                                   double rough_angle_lo, double rough_angle_hi,
+                                   int n_features, double ratio,
+                                   double ransac_reproj_threshold,
+                                   double m[6], int* out_inliers,
+                                   double* out_rough_score) {
+    cv::Mat mg, mc;
+    if (!m || !out_inliers || !out_rough_score) return -1;
+    if (int rc = Wrap(golden, mg)) return rc;
+    if (int rc = Wrap(current, mc)) return rc;
+    // 参数校验（退化区间 lo==hi 允许——只算单尺度/单角度）
+    if (n_features < 100) return -3;
+    if (!(ratio > 0.0 && ratio <= 1.0)) return -3;
+    if (!(ransac_reproj_threshold > 0.0)) return -3;
+    if (!(rough_scale_lo > 0.0) || rough_scale_lo > rough_scale_hi) return -3;
+    if (rough_angle_lo > rough_angle_hi) return -3;
+    try {
+        cv::Mat gg = GrayOf(mg), gc = GrayOf(mc);
+        // ---- 1. 粗对位：多尺度 × 多角度模板匹配（TM_CCOEFF_NORMED(5)，口径同
+        //         MatchTemplateEx / findRotatedMatch；步进 0.05 保证退化区间只算
+        //         一次）。逐角度展开而非调 findRotatedMatch 的原因：旋转外接画布
+        //        （|cos|+|sin| 外接矩形）在模板与 current 尺寸接近时必然越界，
+        //         cv::matchTemplate 对 oversized 模板抛异常——此处跳过该角度继续
+        //        搜索，属正常搜索边界而非失败 ----
+        const double scale_step = (rough_scale_hi > rough_scale_lo) ? 0.05 : 1.0;
+        const double angle_step = (rough_angle_hi > rough_angle_lo) ? 0.05 : 1.0;
+        const int ns = (int)((rough_scale_hi - rough_scale_lo) / scale_step + 1e-9) + 1;
+        bool found = false;
+        double best_score = 0.0, best_scale = 0.0, best_angle = 0.0;
+        cv::Point2f best_loc(0.0f, 0.0f);
+        for (int i = 0; i < ns; ++i) {
+            const double s = rough_scale_lo + i * scale_step;
+            const int tw = (int)std::lround(gg.cols * s);
+            const int th = (int)std::lround(gg.rows * s);
+            if (tw < 1 || th < 1 || tw > gc.cols || th > gc.rows)
+                continue;   // 该尺度下模板越界，跳过
+            cv::Mat scaled;
+            ImageProcessor::resize(gg, scaled, cv::Size(tw, th), 0, 0, 1);
+            const int steps = (std::min)(3600,
+                (int)std::floor((rough_angle_hi - rough_angle_lo) / angle_step) + 1);
+            for (int k = 0; k < steps; ++k) {
+                const double ang = rough_angle_lo + angle_step * (double)k;
+                const double rad = ang * CV_PI / 180.0;
+                const double ca = std::cos(rad), sa = std::sin(rad);
+                const int bw = (std::max)(1, (int)std::ceil(
+                    std::fabs((double)tw * ca) + std::fabs((double)th * sa)));
+                const int bh = (std::max)(1, (int)std::ceil(
+                    std::fabs((double)tw * sa) + std::fabs((double)th * ca)));
+                if (bw > gc.cols || bh > gc.rows)
+                    continue;   // 旋转外接画布超出 current，跳过该角度
+                cv::Mat m_rot = cv::getRotationMatrix2D(
+                    cv::Point2f(tw * 0.5f, th * 0.5f), ang, 1.0);
+                m_rot.at<double>(0, 2) += (double)bw * 0.5 - (double)tw * 0.5;
+                m_rot.at<double>(1, 2) += (double)bh * 0.5 - (double)th * 0.5;
+                cv::Mat rotated, result;
+                cv::warpAffine(scaled, rotated, m_rot, cv::Size(bw, bh), cv::INTER_LINEAR,
+                               cv::BORDER_CONSTANT, cv::Scalar::all(0));
+                ImageProcessor::matchTemplate(gc, rotated, result, 5);
+                if (result.empty()) continue;
+                cv::Point2f sub;
+                double subScore = 0.0;
+                ImageProcessor::findBestMatchSubPix(result, 5, sub, subScore);
+                // TM_CCOEFF_NORMED 越大越好；平坦块得分 NaN 跳过（全部无效 → -2）
+                if (std::isfinite(subScore) && (!found || subScore > best_score)) {
+                    found = true;
+                    best_score = subScore;
+                    // 命中中心 = 旋转画布左上角（亚像素）+ 画布半宽高（同
+                    // findRotatedMatch 口径）
+                    best_loc = cv::Point2f(sub.x + bw * 0.5f, sub.y + bh * 0.5f);
+                    best_scale = s;
+                    best_angle = ang;
+                }
+            }
+        }
+        // 粗对位失败：全尺度/全角度越界或得分无效（平坦图等）
+        if (!found)
+            return -2;
+        // ---- 2. 粗变换：M_rough = T(cx,cy)·R(angle)·S(scale)·T(−golden 中心)。
+        //         getRotationMatrix2D 与 findRotatedMatch 内部旋转同口径（绕中心
+        //         R·s），平移列加 (命中点 − golden 中心) 即"中心 → 落点"----
+        const cv::Point2f c_golden((float)gg.cols * 0.5f, (float)gg.rows * 0.5f);
+        cv::Mat m_rough = cv::getRotationMatrix2D(c_golden, best_angle, best_scale);
+        m_rough.at<double>(0, 2) += (double)best_loc.x - c_golden.x;
+        m_rough.at<double>(1, 2) += (double)best_loc.y - c_golden.y;
+        cv::Mat warped;
+        cv::warpAffine(gg, warped, m_rough, gc.size(), cv::INTER_LINEAR,
+                       cv::BORDER_CONSTANT, cv::Scalar::all(0));
+        // ---- 3. 精修：warpedGolden ↔ current 的 ORB 匹配 + RANSAC 仿射
+        //         （内部口径同 Image2DAlg_ORBAlign，比率/阈值按参数开放）----
+        cv::Ptr<cv::ORB> orb = cv::ORB::create(n_features, 1.2f, 8, 8);
+        std::vector<cv::KeyPoint> kp1, kp2;
+        cv::Mat d1, d2;
+        orb->detectAndCompute(warped, cv::noArray(), kp1, d1);
+        orb->detectAndCompute(gc, cv::noArray(), kp2, d2);
+        if ((int)kp1.size() < 4 || (int)kp2.size() < 4 || d1.empty() || d2.empty())
+            return -2;   // 平坦图属正常失败
+        cv::BFMatcher matcher(cv::NORM_HAMMING);
+        std::vector<std::vector<cv::DMatch>> knn;
+        matcher.knnMatch(d1, d2, knn, 2);
+        std::vector<cv::DMatch> good;
+        for (const auto& km : knn)
+            if (km.size() == 2 && km[0].distance < ratio * km[1].distance)
+                good.push_back(km[0]);
+        if ((int)good.size() < 3) return -2;
+        std::vector<cv::Point2f> p1, p2;
+        p1.reserve(good.size());
+        p2.reserve(good.size());
+        for (const auto& gm : good) {
+            p1.push_back(kp1[gm.queryIdx].pt);
+            p2.push_back(kp2[gm.trainIdx].pt);
+        }
+        cv::Mat inlier_mask;
+        cv::Mat a_local = cv::estimateAffine2D(p1, p2, inlier_mask, cv::RANSAC,
+                                               ransac_reproj_threshold);
+        if (a_local.empty() || a_local.rows < 2 || a_local.cols < 3) return -2;
+        // 内点下限：仿射 6 自由度至少 3 点即可解，但 <8 点的解不可信
+        //（RANSAC 小样本易锁死在伪解上）——按"精修失败"报 -2
+        const int inlierCount = cv::countNonZero(inlier_mask);
+        if (inlierCount < 8) return -2;
+        // ---- 4. 合成：M_total = M_local ∘ M_rough（A = A_l·A_r，
+        //         b = A_l·b_r + b_l），行主序写 m[6]：golden 点 → current 点 ----
+        const double a00 = a_local.at<double>(0, 0), a01 = a_local.at<double>(0, 1);
+        const double a10 = a_local.at<double>(1, 0), a11 = a_local.at<double>(1, 1);
+        const double r00 = m_rough.at<double>(0, 0), r01 = m_rough.at<double>(0, 1);
+        const double r02 = m_rough.at<double>(0, 2);
+        const double r10 = m_rough.at<double>(1, 0), r11 = m_rough.at<double>(1, 1);
+        const double r12 = m_rough.at<double>(1, 2);
+        m[0] = a00 * r00 + a01 * r10;
+        m[1] = a00 * r01 + a01 * r11;
+        m[2] = a00 * r02 + a01 * r12 + a_local.at<double>(0, 2);
+        m[3] = a10 * r00 + a11 * r10;
+        m[4] = a10 * r01 + a11 * r11;
+        m[5] = a10 * r02 + a11 * r12 + a_local.at<double>(1, 2);
+        *out_inliers = inlierCount;
+        *out_rough_score = best_score;
+        return 0;
+    } catch (const cv::Exception&) {
+        return -99;
+    }
+}
+
+
+// ---------------- 频域与匹配强化扩展（2.6.0 新增） ----------------
+
+// 频谱 DC 中心化 / 还原（循环移位实现）：把 (0,0) 处的 DC 分量移到
+// (rows/2, cols/2)——偶数尺寸即标准四象限互换（q0<->q3、q1<->q2），奇数尺寸
+// 按循环移位推广（象限互换仅在偶数尺寸下良定义）；to_center=false 为精确逆
+// 操作（奇数尺寸的正逆移位量不同，不能拿同一操作连做两次）。src/dst 须为
+// 两个不同 Mat（不原地调用），dst 按需 create。
+void ShiftDftSpectrum(const cv::Mat& src, cv::Mat& dst, bool to_center) {
+    const int w = src.cols, h = src.rows;
+    const int cx = w / 2, cy = h / 2;   // DC 落点（int 除法意义上的中心）
+    dst.create(src.size(), src.type());
+    if (to_center) {
+        // dst[r,c] = src[(r + h-cy) % h, (c + w-cx) % w]，DC：(0,0) -> (cy,cx)
+        src(cv::Rect(w - cx, h - cy, cx, cy)).copyTo(dst(cv::Rect(0, 0, cx, cy)));
+        src(cv::Rect(0, h - cy, w - cx, cy)).copyTo(dst(cv::Rect(cx, 0, w - cx, cy)));
+        src(cv::Rect(w - cx, 0, cx, h - cy)).copyTo(dst(cv::Rect(0, cy, cx, h - cy)));
+        src(cv::Rect(0, 0, w - cx, h - cy)).copyTo(dst(cv::Rect(cx, cy, w - cx, h - cy)));
+    } else {
+        // 精确逆操作：dst[r,c] = src[(r + cy) % h, (c + cx) % w]
+        src(cv::Rect(cx, cy, w - cx, h - cy)).copyTo(dst(cv::Rect(0, 0, w - cx, h - cy)));
+        src(cv::Rect(0, cy, cx, h - cy)).copyTo(dst(cv::Rect(w - cx, 0, cx, h - cy)));
+        src(cv::Rect(cx, 0, w - cx, cy)).copyTo(dst(cv::Rect(0, h - cy, w - cx, cy)));
+        src(cv::Rect(0, 0, cx, cy)).copyTo(dst(cv::Rect(w - cx, h - cy, cx, cy)));
+    }
+}
+
+// 傅里叶公共前置（FourierSpectrum / PeriodicNotchFilter 同口径）：灰度 ->
+// CV_32F -> 0 补边到最优 DFT 尺寸（宽高各自 getOptimalDFTSize）-> 双通道复数
+// DFT（DFT_COMPLEX_OUTPUT，未重排，DC 在 (0,0)）。orig_w/orig_h 回填补边前
+// 尺寸，W/H 回填补边后尺寸；spec 为补边尺寸 W×H 的复数频谱。未加窗——工业
+// 谱显示口径（api.h 注明补边边缘能量会进谱）。
+void DftForwardOf(const cv::Mat& gray, cv::Mat& spec,
+                  int& orig_w, int& orig_h, int& W, int& H) {
+    cv::Mat gray32;
+    gray.convertTo(gray32, CV_32F);
+    orig_w = gray32.cols;
+    orig_h = gray32.rows;
+    W = cv::getOptimalDFTSize(orig_w);
+    H = cv::getOptimalDFTSize(orig_h);
+    cv::Mat padded;
+    cv::copyMakeBorder(gray32, padded, 0, H - orig_h, 0, W - orig_w,
+                       cv::BORDER_CONSTANT, cv::Scalar::all(0));
+    cv::dft(padded, spec, cv::DFT_COMPLEX_OUTPUT);
+}
+
+// 幅度谱显示图（周期纹理在谱上呈关于 DC 对称的亮点对——陷波选点的直接依据）
+int Image2DAlg_FourierSpectrum(const Image2DAlg_Image* in, Image2DAlg_Image* out) {
+    cv::Mat src;
+    if (int rc = Wrap(in, src)) return rc;
+    if (!out) return -1;
+    try {
+        cv::Mat spec;
+        int w = 0, h = 0, W = 0, H = 0;
+        DftForwardOf(GrayOf(src), spec, w, h, W, H);
+        cv::Mat planes[2];
+        cv::split(spec, planes);
+        cv::Mat mag, logmag, disp;
+        cv::magnitude(planes[0], planes[1], mag);
+        cv::log(mag + 1.0, logmag);
+        // min-max 归一化 [0,255]（min==max：全图同值无对比度可言，输出全 0）
+        double mn = 0.0, mx = 0.0;
+        cv::minMaxLoc(logmag, &mn, &mx);
+        if (mx > mn)
+            logmag.convertTo(disp, CV_8U, 255.0 / (mx - mn), -mn * 255.0 / (mx - mn));
+        else
+            disp = cv::Mat::zeros(logmag.size(), CV_8U);
+        // DC 居中（象限互换）后以 DC 为中心裁剪回输入尺寸——裁剪只影响显示，
+        // DC 恒在新图 (w/2, h/2)
+        cv::Mat centered;
+        ShiftDftSpectrum(disp, centered, true);
+        cv::Mat crop = centered(cv::Rect(W / 2 - w / 2, H / 2 - h / 2, w, h));
+        return CopyOut(crop, out);   // ROI 非连续时 CopyOut 自行 clone
+    } catch (const cv::Exception&) {
+        return -99;
+    }
+}
+
+// 陷波滤波去周期纹理：频域陷波抑制周期性成分（布纹/网纹/摩尔纹），残差即
+// 缺陷增强——clean 图周期纹理消失，defect 图只剩缺陷响应
+int Image2DAlg_PeriodicNotchFilter(const Image2DAlg_Image* in,
+                                   const double* notch_xy, int notch_count,
+                                   double notch_radius,
+                                   Image2DAlg_Image* out_clean,
+                                   Image2DAlg_Image* out_defect) {
+    cv::Mat src;
+    if (int rc = Wrap(in, src)) return rc;
+    if (!out_clean || !out_defect) return -1;
+    if (!notch_xy || notch_count < 1) return -3;
+    if (!(notch_radius > 0.0)) return -3;
+    try {
+        // 与 FourierSpectrum 同口径：0 补边 + DFT + DC 居中
+        cv::Mat gray = GrayOf(src);
+        cv::Mat spec;
+        int w = 0, h = 0, W = 0, H = 0;
+        DftForwardOf(gray, spec, w, h, W, H);
+        cv::Mat centered;
+        ShiftDftSpectrum(spec, centered, true);
+        // 逐陷波点抑制：点 (cx,cy)（相对 DC 中心的偏移，可为负）与共轭镜像点
+        // (−cx,−cy)（实信号频谱共轭对称）各清一个半径 notch_radius 的圆（圆内
+        // 复数值置 0）；与 DC 中心重叠的陷波点自动跳过——保亮度与低频轮廓
+        const int dcx = W / 2, dcy = H / 2;
+        const double r2 = notch_radius * notch_radius;
+        for (int i = 0; i < notch_count; ++i) {
+            const double nx = notch_xy[2 * i], ny = notch_xy[2 * i + 1];
+            for (int s = 0; s < 2; ++s) {
+                if (s == 1 && nx == 0.0 && ny == 0.0) continue;   // 镜像重合只清一次
+                const double sx = (s == 0) ? nx : -nx;
+                const double sy = (s == 0) ? ny : -ny;
+                if (sx == 0.0 && sy == 0.0) continue;             // DC 自动跳过
+                const double px = (double)dcx + sx, py = (double)dcy + sy;
+                // 圆的包围盒钳制在频谱内；圆内（<= r）复数值置 0
+                const int rad = (int)std::ceil(notch_radius);
+                const int x0 = (std::max)(0, (int)std::floor(px - rad));
+                const int x1 = (std::min)(W - 1, (int)std::ceil(px + rad));
+                const int y0 = (std::max)(0, (int)std::floor(py - rad));
+                const int y1 = (std::min)(H - 1, (int)std::ceil(py + rad));
+                for (int yy = y0; yy <= y1; ++yy) {
+                    cv::Vec2f* row = centered.ptr<cv::Vec2f>(yy);
+                    for (int xx = x0; xx <= x1; ++xx) {
+                        const double dx = (double)xx - px, dy = (double)yy - py;
+                        if (dx * dx + dy * dy <= r2)
+                            row[xx] = cv::Vec2f(0.0f, 0.0f);
+                    }
+                }
+            }
+        }
+        // 反重排 + IDFT（DFT_REAL_OUTPUT 的输出即实部；DFT_SCALE 补回正向未做
+        // 的 1/N 归一），裁剪回补边前区域；值域可能轻微越界，saturate_cast
+        // 钳制到 8U
+        cv::Mat restored;
+        ShiftDftSpectrum(centered, restored, false);
+        cv::Mat spatial;
+        cv::idft(restored, spatial, cv::DFT_REAL_OUTPUT | cv::DFT_SCALE);
+        cv::Mat clean;
+        spatial(cv::Rect(W / 2 - w / 2, H / 2 - h / 2, w, h)).convertTo(clean, CV_8U);
+        if (int rc = CopyOut(clean, out_clean)) return rc;
+        // 缺陷增强显示图：|原灰度 − clean| 逐像素绝对差按全图最大差归一化
+        // ×255（最大差 0 = 无周期成分被滤除，全黑）
+        cv::Mat diff;
+        cv::absdiff(gray, clean, diff);
+        double dmax = 0.0;
+        cv::minMaxLoc(diff, NULL, &dmax);
+        cv::Mat defect;
+        if (dmax > 0.0)
+            diff.convertTo(defect, CV_8U, 255.0 / dmax);
+        else
+            defect = cv::Mat::zeros(diff.size(), CV_8U);
+        return CopyOut(defect, out_defect);
+    } catch (const cv::Exception&) {
+        return -99;
+    }
+}
+
+// FLANN 近似最近邻匹配（大描述子集合数千级加速；契约同 MatchFeatures：kNN(2)
+// + Lowe 比率过滤，out 数组归 FreeOrbMatches 释放）
+int Image2DAlg_MatchFeaturesFlann(const Image2DAlg_Descriptors* d1,
+                                  const Image2DAlg_Descriptors* d2,
+                                  const Image2DAlg_Point2f* pts1,
+                                  const Image2DAlg_Point2f* pts2,
+                                  double ratio,
+                                  Image2DAlg_OrbMatch** out_matches, int* out_count) {
+    if (!d1 || !d2 || !pts1 || !pts2 || !out_matches || !out_count) return -1;
+    if (d1->count < 1 || d2->count < 1) return -1;   // 空描述子集 = 参数错
+    //（本批次口径 -1；MatchFeatures 旧口径为 -2——那里 0 命中不允许成功，
+    // 这里允许，"集空"无从与"不足"区分，统一按参数错）
+    if (d1->type != d2->type || d1->dim != d2->dim || d1->is_float != d2->is_float) return -3;
+    if (d1->type < 0 || d1->type > 3) return -3;
+    if (!(ratio > 0.0 && ratio <= 1.0)) return -3;   // (0,1]，同 TemplateAffineAlign 口径
+    if (d1->is_float ? (!d1->fdata || !d2->fdata) : (!d1->data || !d2->data)) return -1;
+    *out_matches = nullptr;
+    *out_count = 0;
+    try {
+        // Descriptors -> 行视图（照抄 MatchFeatures 桥接：浮点 CV_32F、二进制
+        // CV_8U，rows = count、cols = dim；调用方保证 pts 与行序一一对应）
+        cv::Mat m1, m2;
+        if (d1->is_float) {
+            m1 = cv::Mat(d1->count, d1->dim, CV_32F, (void*)d1->fdata);
+            m2 = cv::Mat(d2->count, d2->dim, CV_32F, (void*)d2->fdata);
+        } else {
+            m1 = cv::Mat(d1->count, d1->dim, CV_8U, (void*)d1->data);
+            m2 = cv::Mat(d2->count, d2->dim, CV_8U, (void*)d2->data);
+        }
+        // 匹配器按描述子类型选：SIFT 浮点 -> KD-Tree；ORB/BRISK/AKAZE 二进制
+        // -> LSH（LSH 属近似检索，不保证满 k 邻居，不足 2 邻居的对直接丢弃）
+        cv::Ptr<cv::flann::IndexParams> index_params;
+        if (d1->is_float)
+            index_params = cv::makePtr<cv::flann::KDTreeIndexParams>(4);
+        else
+            index_params = cv::makePtr<cv::flann::LshIndexParams>(12, 20, 2);
+        cv::FlannBasedMatcher matcher(index_params);
+        std::vector<std::vector<cv::DMatch>> knn;
+        matcher.knnMatch(m1, m2, knn, 2);
+        std::vector<cv::DMatch> good;
+        for (const auto& km : knn)
+            if (km.size() == 2 && km[0].distance < ratio * km[1].distance)
+                good.push_back(km[0]);
+        // 0 命中不是错误（LSH 近似 + 严比率下属正常）：NULL/0/返回 0
+        if (good.empty()) return 0;
+        Image2DAlg_OrbMatch* arr =
+            (Image2DAlg_OrbMatch*)malloc(sizeof(Image2DAlg_OrbMatch) * good.size());
+        if (!arr) return -4;
+        for (size_t i = 0; i < good.size(); ++i) {
+            arr[i].x1 = pts1[good[i].queryIdx].x;
+            arr[i].y1 = pts1[good[i].queryIdx].y;
+            arr[i].x2 = pts2[good[i].trainIdx].x;
+            arr[i].y2 = pts2[good[i].trainIdx].y;
+            arr[i].distance = good[i].distance;
+        }
+        *out_matches = arr;
+        *out_count = (int)good.size();
+        return 0;
+    } catch (const cv::Exception&) {
+        return -99;
+    }
+}
+
+// 双向互为最近匹配：正向 d1->d2 与反向 d2->d1 各做 kNN(2) + Lowe 比率过滤，
+// 只保留"互为最近"的配对（m=(q→t) 保留 ⇔ 反向中 t 的 Lowe 过滤后最优匹配是
+// q）——交叉校验比单向比率更严（误匹配率更低，召回下降）；BF 匹配器（二进制
+// Hamming / 浮点 L2）与其余校验/输出契约同 MatchFeatures
+int Image2DAlg_MatchFeaturesSymmetric(const Image2DAlg_Descriptors* d1,
+                                      const Image2DAlg_Descriptors* d2,
+                                      const Image2DAlg_Point2f* pts1,
+                                      const Image2DAlg_Point2f* pts2,
+                                      double ratio,
+                                      Image2DAlg_OrbMatch** out_matches, int* out_count) {
+    if (!d1 || !d2 || !pts1 || !pts2 || !out_matches || !out_count) return -1;
+    if (d1->count < 1 || d2->count < 1) return -1;   // 空描述子集 = 参数错（口径同 Flann 版）
+    if (d1->type != d2->type || d1->dim != d2->dim || d1->is_float != d2->is_float) return -3;
+    if (d1->type < 0 || d1->type > 3) return -3;
+    if (!(ratio > 0.0 && ratio <= 1.0)) return -3;   // (0,1]，同 TemplateAffineAlign 口径
+    if (d1->is_float ? (!d1->fdata || !d2->fdata) : (!d1->data || !d2->data)) return -1;
+    *out_matches = nullptr;
+    *out_count = 0;
+    try {
+        // Descriptors -> 行视图（桥接同 MatchFeatures / Flann 版）
+        cv::Mat m1, m2;
+        if (d1->is_float) {
+            m1 = cv::Mat(d1->count, d1->dim, CV_32F, (void*)d1->fdata);
+            m2 = cv::Mat(d2->count, d2->dim, CV_32F, (void*)d2->fdata);
+        } else {
+            m1 = cv::Mat(d1->count, d1->dim, CV_8U, (void*)d1->data);
+            m2 = cv::Mat(d2->count, d2->dim, CV_8U, (void*)d2->data);
+        }
+        cv::BFMatcher matcher(d1->is_float ? cv::NORM_L2 : cv::NORM_HAMMING);
+        std::vector<std::vector<cv::DMatch>> knn_f, knn_r;
+        matcher.knnMatch(m1, m2, knn_f, 2);   // 正向 d1 -> d2
+        matcher.knnMatch(m2, m1, knn_r, 2);   // 反向 d2 -> d1
+        // 反向 Lowe 过滤后的最优匹配表：best_r[t] = q'（无命中为 -1）
+        std::vector<int> best_r((size_t)d2->count, -1);
+        for (const auto& km : knn_r)
+            if (km.size() == 2 && km[0].distance < ratio * km[1].distance)
+                best_r[(size_t)km[0].queryIdx] = km[0].trainIdx;
+        std::vector<cv::DMatch> good;
+        for (const auto& km : knn_f) {
+            if (km.size() != 2 || km[0].distance >= ratio * km[1].distance) continue;
+            if (best_r[(size_t)km[0].trainIdx] == km[0].queryIdx)
+                good.push_back(km[0]);   // 互为最近：保留（distance 取正向值）
+        }
+        // 0 命中不是错误（交叉校验天然更严，全滤空属正常）：NULL/0/返回 0
+        if (good.empty()) return 0;
+        Image2DAlg_OrbMatch* arr =
+            (Image2DAlg_OrbMatch*)malloc(sizeof(Image2DAlg_OrbMatch) * good.size());
+        if (!arr) return -4;
+        for (size_t i = 0; i < good.size(); ++i) {
+            arr[i].x1 = pts1[good[i].queryIdx].x;
+            arr[i].y1 = pts1[good[i].queryIdx].y;
+            arr[i].x2 = pts2[good[i].trainIdx].x;
+            arr[i].y2 = pts2[good[i].trainIdx].y;
+            arr[i].distance = good[i].distance;
+        }
+        *out_matches = arr;
+        *out_count = (int)good.size();
+        return 0;
+    } catch (const cv::Exception&) {
+        return -99;
+    }
+}
+
+// 全仿射估计（6 DOF：平移 + 旋转 + 各向异性缩放 + 剪切）——结构同
+// EstimateAffinePartial（4 DOF），几何估计换 6 DOF 的 estimateAffine2D
+int Image2DAlg_EstimateAffineFull(const Image2DAlg_OrbMatch* matches,
+                                  int count, double ransac_reproj_threshold,
+                                  double m[6], int* out_inliers) {
+    if (!matches || !m || !out_inliers) return -1;
+    if (count < 3) return -2;   // 全仿射 6 DOF 恰定需 3 点，< 3 直接判不足（同 Partial 口径）
+    if (ransac_reproj_threshold <= 0.0) return -3;
+    *out_inliers = 0;
+    try {
+        std::vector<cv::Point2f> p1, p2;
+        MatchPointsOf(matches, count, p1, p2);
+        cv::Mat inlierMask;
+        // in1 → in2 方向（与 EstimateAffinePartial / ORBAlign 一致）；共线/退化
+        // 返回空 Mat
+        cv::Mat A = cv::estimateAffine2D(p1, p2, inlierMask, cv::RANSAC,
+                                         ransac_reproj_threshold);
+        if (A.empty() || A.rows < 2 || A.cols < 3) return -2;
+        for (int r = 0; r < 2; ++r)
+            for (int c = 0; c < 3; ++c)
+                m[r * 3 + c] = A.at<double>(r, c);
+        *out_inliers = cv::countNonZero(inlierMask);
+        return 0;
+    } catch (const cv::Exception&) {
+        return -99;
+    }
+}
+
+
+// ---------------- 标定域扩展（2.7.0 新增） ----------------
+
+// dist_count 口径校验（ProjectPoints / UndistortImagePoints / UndistortRectifyMap /
+// CalibReprojectionStats 共用）：0 = 无畸变；cv 支持的畸变模型 4/5/8/12/14 项；
+// 其余（含负值）显式拦截 -3——超长 count 会先对调用方短缓冲构造超长零拷贝视图
+// 造成越界读（同 SolvePnP 的拦截理由）
+static bool DistCountValid(int dist_count) {
+    return dist_count == 0 || dist_count == 4 || dist_count == 5 ||
+           dist_count == 8 || dist_count == 12 || dist_count == 14;
+}
+
+// 手眼标定 AX=XB（cv::calibrateHandEye 透传）：A = gripper2base（机械手控制器
+// 读取的位姿），B = target2cam（标定板位姿求解，如 SolvePnP），X = cam2gripper。
+// 输入按位姿 6 double = [rvec3, tvec3] 紧排，每位姿以 3x1 CV_64F 零拷贝视图喂
+// cv（R 输入接受旋转向量，内部 Rodrigues 转矩阵），最少 3 组位姿
+int Image2DAlg_HandEyeCalib(const double* gripper2base_rt,
+                            const double* target2cam_rt, int pose_count,
+                            int method, double* out_cam2gripper_rt) {
+    if (!gripper2base_rt || !target2cam_rt || !out_cam2gripper_rt) return -1;
+    if (pose_count < 3) return -2;   // 手眼标定最少 3 组位姿（cv 文档口径）
+    // method 直传 cv::HandEyeCalibrationMethod——已核对 opencv2/calib3d.hpp：
+    // 0=TSAI 1=PARK 2=HORAUD 3=ANDREFF 4=DANIILIDIS（双四元数法），数值恰好同值
+    if (method < 0 || method > 4) return -3;
+    try {
+        std::vector<cv::Mat> R_g2b, t_g2b, R_t2c, t_t2c;
+        R_g2b.reserve((size_t)pose_count);
+        t_g2b.reserve((size_t)pose_count);
+        R_t2c.reserve((size_t)pose_count);
+        t_t2c.reserve((size_t)pose_count);
+        for (int i = 0; i < pose_count; ++i) {
+            // 旋转统一转 3x3 矩阵再喂 cv——4.4.0 的 calibrateHandEye 对 3x1
+            // 旋转向量输入存在返回恒等解的兼容缺陷（实测恒 I/0，矩阵输入正常）
+            cv::Mat rv(3, 1, CV_64F, (void*)(gripper2base_rt + 6 * i));
+            cv::Mat rm;
+            cv::Rodrigues(rv, rm);
+            R_g2b.push_back(rm);
+            t_g2b.push_back(cv::Mat(3, 1, CV_64F, (void*)(gripper2base_rt + 6 * i + 3)));
+            cv::Mat rv2(3, 1, CV_64F, (void*)(target2cam_rt + 6 * i));
+            cv::Mat rm2;
+            cv::Rodrigues(rv2, rm2);
+            R_t2c.push_back(rm2);
+            t_t2c.push_back(cv::Mat(3, 1, CV_64F, (void*)(target2cam_rt + 6 * i + 3)));
+        }
+        cv::Mat R_c2g, t_c2g;
+        cv::calibrateHandEye(R_g2b, t_g2b, R_t2c, t_t2c, R_c2g, t_c2g,
+                             (cv::HandEyeCalibrationMethod)method);
+        // cv 输出 3x3 旋转矩阵 -> Rodrigues 转回旋转向量，输出 6 值 [rvec3, tvec3]
+        cv::Mat rvec;
+        cv::Rodrigues(R_c2g, rvec);
+        for (int i = 0; i < 3; ++i) {
+            out_cam2gripper_rt[i] = rvec.at<double>(i, 0);
+            out_cam2gripper_rt[3 + i] = t_c2g.at<double>(i, 0);
+        }
+        return 0;
+    } catch (const cv::Exception&) {
+        return -99;
+    }
+}
+
+// 3D→2D 投影（cv::projectPoints 透传）：世界点经 [R(rvec)|tvec] + 针孔投影 +
+// 畸变模型落到像素坐标；kmat 3x3 行主序 9 值零拷贝视图（cv Mat 即行主序语义）
+int Image2DAlg_ProjectPoints(const double* obj_pts, int count,
+                             const double* rvec, const double* tvec,
+                             const double* kmat, const double* dist_coeffs,
+                             int dist_count, double* out_pts, int* out_count) {
+    if (!obj_pts || !rvec || !tvec || !kmat || !out_pts || !out_count) return -1;
+    if (count <= 0) return -3;
+    if (!DistCountValid(dist_count)) return -3;
+    try {
+        cv::Mat obj(count, 1, CV_64FC3, (void*)obj_pts);   // 3N double 紧排 = Nx1 CV_64FC3（零拷贝视图）
+        cv::Mat rv(3, 1, CV_64F, (void*)rvec);
+        cv::Mat tv(3, 1, CV_64F, (void*)tvec);
+        cv::Mat cam(3, 3, CV_64F, (void*)kmat);
+        // dist_coeffs 为 NULL 或 dist_count == 0 视为无畸变
+        cv::Mat dist = (dist_coeffs && dist_count > 0)
+                           ? cv::Mat(dist_count, 1, CV_64F, (void*)dist_coeffs)
+                           : cv::Mat();
+        cv::Mat proj;
+        // 输出深度随 obj（CV_64F -> CV_64FC2 count×1），逐点回写 double 扁平数组
+        cv::projectPoints(obj, rv, tv, cam, dist, proj);
+        for (int i = 0; i < count; ++i) {
+            const cv::Point2d p = proj.at<cv::Point2d>(i, 0);
+            out_pts[2 * i] = p.x;
+            out_pts[2 * i + 1] = p.y;
+        }
+        *out_count = count;
+        return 0;
+    } catch (const cv::Exception&) {
+        return -99;
+    }
+}
+
+// 图像点去畸变（单点/多点）：畸变像素坐标 -> 理想（无畸变）像素坐标。OpenCV
+// 4.4.0 无 undistortImagePoints 入口，等价实现 = cv::undistortPoints 迭代法
+// （默认 5 次迭代、收敛阈值 0.01）；P 传 kmat 使输出保持像素坐标（P 空则输出
+// 归一化坐标），R 传空 = 单位阵
+int Image2DAlg_UndistortImagePoints(const double* src_pts, int count,
+                                    const double* kmat, const double* dist_coeffs,
+                                    int dist_count, double* out_pts) {
+    if (!src_pts || !kmat || !out_pts) return -1;
+    if (count <= 0) return -3;
+    if (!DistCountValid(dist_count)) return -3;
+    try {
+        cv::Mat src(count, 1, CV_64FC2, (void*)src_pts);   // 2N double 紧排 = Nx1 CV_64FC2（零拷贝视图）
+        cv::Mat cam(3, 3, CV_64F, (void*)kmat);
+        cv::Mat dist = (dist_coeffs && dist_count > 0)
+                           ? cv::Mat(dist_count, 1, CV_64F, (void*)dist_coeffs)
+                           : cv::Mat();
+        cv::Mat dst;
+        cv::undistortPoints(src, dst, cam, dist, cv::noArray(), cam);
+        for (int i = 0; i < count; ++i) {
+            const cv::Point2d p = dst.at<cv::Point2d>(i, 0);
+            out_pts[2 * i] = p.x;
+            out_pts[2 * i + 1] = p.y;
+        }
+        return 0;
+    } catch (const cv::Exception&) {
+        return -99;
+    }
+}
+
+// 去畸变映射表（cv::initUndistortRectifyMap 透传）：R 传空 Mat（cv 内部取单位
+// 阵），new_kmat 空 -> 用 kmat（纯去畸变、不重投影）。m1type = CV_32FC1：cv 同
+// 时产出 map1 = X（水平）坐标图与 map2 = Y（垂直）坐标图——map2 为空仅发生在
+// CV_32FC2 打包模式（已核对 OpenCV 4.4.0 源码）；本签名单输出容器，仅回传 X 图
+// （Y 图丢弃，现有 Remap 需 map1+map2 成对，单 X 图暂不能独立驱动 Remap）
+int Image2DAlg_UndistortRectifyMap(const double* kmat, const double* dist_coeffs,
+                                   int dist_count, const double* new_kmat,
+                                   int new_w, int new_h,
+                                   Image2DAlg_Image* out_map1, Image2DAlg_Image* out_map2) {
+    if (!kmat || !out_map1 || !out_map2) return -1;   // map2 必填（remap 断言成对）
+    if (new_w <= 0 || new_h <= 0) return -3;
+    if (!DistCountValid(dist_count)) return -3;
+    try {
+        cv::Mat cam(3, 3, CV_64F, (void*)kmat);
+        cv::Mat dist = (dist_coeffs && dist_count > 0)
+                           ? cv::Mat(dist_count, 1, CV_64F, (void*)dist_coeffs)
+                           : cv::Mat();
+        cv::Mat newCam = new_kmat ? cv::Mat(3, 3, CV_64F, (void*)new_kmat) : cam;
+        cv::Mat map1, map2;
+        cv::initUndistortRectifyMap(cam, dist, cv::Mat(), newCam,
+                                    cv::Size(new_w, new_h), CV_32FC1, map1, map2);
+        // out_map1 = X 图、out_map2 = Y 图：32F 位流契约，同 Remap map 输入口径
+        // ——channels=1、data 为 new_w*new_h 个 float（w*h*4 字节）。CopyOut 按
+        // total*elemSize 拷贝、非 8U Mat 直接可用（width/height/channels=1 照实回填）
+        const int rc1 = CopyOut(map1, out_map1);
+        if (rc1 != 0) return rc1;
+        return CopyOut(map2, out_map2);
+    } catch (const cv::Exception&) {
+        return -99;
+    }
+}
+
+// 重投影误差统计：obj_pts 经 projectPoints 投影后与实测 img_pts 逐点欧氏距离
+// sqrt((px-ix)^2 + (py-iy)^2)；mean = sum/count、rms = sqrt(sum(e^2)/count)、
+// max 为逐点最大值——标定质量闭环（mean 观察系统偏差，rms/max 定位粗差点）
+int Image2DAlg_CalibReprojectionStats(const double* obj_pts, const double* img_pts,
+                                      int count, const double* rvec, const double* tvec,
+                                      const double* kmat, const double* dist_coeffs,
+                                      int dist_count, double* out_errors,
+                                      double* out_mean, double* out_rms, double* out_max) {
+    if (!obj_pts || !img_pts || !rvec || !tvec || !kmat ||
+        !out_errors || !out_mean || !out_rms || !out_max) return -1;
+    if (count <= 0) return -3;
+    if (!DistCountValid(dist_count)) return -3;
+    try {
+        cv::Mat obj(count, 1, CV_64FC3, (void*)obj_pts);
+        cv::Mat img(count, 1, CV_64FC2, (void*)img_pts);
+        cv::Mat rv(3, 1, CV_64F, (void*)rvec);
+        cv::Mat tv(3, 1, CV_64F, (void*)tvec);
+        cv::Mat cam(3, 3, CV_64F, (void*)kmat);
+        cv::Mat dist = (dist_coeffs && dist_count > 0)
+                           ? cv::Mat(dist_count, 1, CV_64F, (void*)dist_coeffs)
+                           : cv::Mat();
+        cv::Mat proj;
+        cv::projectPoints(obj, rv, tv, cam, dist, proj);
+        double sum = 0.0, sum_sq = 0.0, max_err = 0.0;
+        for (int i = 0; i < count; ++i) {
+            const cv::Point2d pp = proj.at<cv::Point2d>(i, 0);
+            const cv::Point2d ip = img.at<cv::Point2d>(i, 0);
+            const double dx = pp.x - ip.x, dy = pp.y - ip.y;
+            const double e = std::sqrt(dx * dx + dy * dy);
+            out_errors[i] = e;
+            sum += e;
+            sum_sq += e * e;
+            if (e > max_err) max_err = e;
+        }
+        *out_mean = sum / count;
+        *out_rms = std::sqrt(sum_sq / count);
+        *out_max = max_err;
+        return 0;
+    } catch (const cv::Exception&) {
+        return -99;
+    }
+}
+
+// ---------------- 稳健拟合扩展（2.8.0 新增） ----------------
+
+// 稳健直线拟合（cv::fitLine 透传）：dist_type/param 直传 cv 的 distType/param，
+// 扁平 float 点数组 → std::vector<cv::Point2f> 桥接。与 FitLine 经
+// ImageProcessor::fitLine 整数点接口（内部按像素取整、固定 DIST_L2）不同，
+// 本接口直接透传 cv、保留浮点精度，并开放 M-estimator 稳健距离族（对毛刺/
+// 离群点按残差反比迭代加权，抑制外点拉偏）。reps/aeps 用 cv 文档推荐默认
+// 0.01（未暴露进 C 签名）；rms 复算口径同 FitLine：全体点到直线垂直距离
+// （叉积模）的 RMS——含离群点，用于质量评估
+int Image2DAlg_FitLineRobust(const float* xy, int count, int dist_type,
+                             double param, Image2DAlg_LineFit* out) {
+    if (!xy || !out) return -1;
+    if (count < 2) return -3;
+    // dist_type 直传 cv::fitLine 的 distType——已核对 opencv2/imgproc.hpp
+    // enum DistTypes 实测数值：1=DIST_L1 2=DIST_L2 3=DIST_C 4=DIST_L12
+    // 5=DIST_FAIR 6=DIST_WELSCH 7=DIST_HUBER；DIST_USER=-1（用户自定义代价，
+    // 本库不支持）；枚举到 DIST_HUBER=7 为止，无 TRUNC
+    if (dist_type < 1 || dist_type > 7) return -3;
+    try {
+        std::vector<cv::Point2f> pts;
+        pts.reserve(count);
+        for (int i = 0; i < count; ++i)
+            pts.push_back(cv::Point2f(xy[i * 2], xy[i * 2 + 1]));
+        std::vector<float> line;
+        cv::fitLine(pts, line, dist_type, param, 0.01, 0.01);
+        out->vx = line[0];
+        out->vy = line[1];
+        out->x0 = line[2];
+        out->y0 = line[3];
+        double sum = 0.0;   // 点到直线距离（叉积模）RMS——口径同 FitLine
+        for (int i = 0; i < count; ++i) {
+            const double dx = xy[i * 2] - out->x0, dy = xy[i * 2 + 1] - out->y0;
+            const double cross = dx * out->vy - dy * out->vx;
+            sum += cross * cross;
+        }
+        out->rms = std::sqrt(sum / count);
+        return 0;
+    } catch (const cv::Exception&) {
+        return -99;
+    }
+}
+
+// 椭圆拟合（AMS 法，cv::fitEllipseAMS 透传）：AMS = "Approximate Mean Square"
+// ——在代数拟合代价上叠加一阶导数矩阵约束做广义特征值求解，对噪声/离群点
+// 比 FitEllipse（ImageProcessor::fitEllipse 标准代数法）更稳。RotatedRect →
+// EllipseFit 转换口径同 FitEllipse
+int Image2DAlg_FitEllipseAMS(const float* xy, int count, Image2DAlg_EllipseFit* out) {
+    if (!xy || !out) return -1;
+    if (count < 5) return -3;
+    try {
+        std::vector<cv::Point2f> pts;
+        pts.reserve(count);
+        for (int i = 0; i < count; ++i)
+            pts.push_back(cv::Point2f(xy[i * 2], xy[i * 2 + 1]));
+        cv::RotatedRect e = cv::fitEllipseAMS(pts);
+        if (e.size.width <= 0 || e.size.height <= 0) return -3;
+        out->cx = e.center.x;
+        out->cy = e.center.y;
+        out->width = e.size.width;
+        out->height = e.size.height;
+        out->angle = e.angle;
+        return 0;
+    } catch (const cv::Exception&) {
+        return -99;
+    }
+}
+
+// 椭圆拟合（Direct 法，cv::fitEllipseDirect 透传）：Fitzgibbon 直接最小二乘
+// （偏心修正，4·Axx·Ayy − Axy² > 0 椭圆性约束），高偏心（细长）椭圆比标准
+// 代数法残差更小。其余口径同 FitEllipseAMS
+int Image2DAlg_FitEllipseDirect(const float* xy, int count, Image2DAlg_EllipseFit* out) {
+    if (!xy || !out) return -1;
+    if (count < 5) return -3;
+    try {
+        std::vector<cv::Point2f> pts;
+        pts.reserve(count);
+        for (int i = 0; i < count; ++i)
+            pts.push_back(cv::Point2f(xy[i * 2], xy[i * 2 + 1]));
+        cv::RotatedRect e = cv::fitEllipseDirect(pts);
+        if (e.size.width <= 0 || e.size.height <= 0) return -3;
+        out->cx = e.center.x;
+        out->cy = e.center.y;
+        out->width = e.size.width;
+        out->height = e.size.height;
+        out->angle = e.angle;
+        return 0;
     } catch (const cv::Exception&) {
         return -99;
     }

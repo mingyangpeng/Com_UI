@@ -7,7 +7,7 @@ namespace ComUI.Plugin.Cloud3D;
 /// 实体统计纯函数（可测试）：属性面板「实体统计」分段的数据源。
 /// 数值计算（包围盒尺寸/对角线/体积/密度/选中率）与格式化拆层——数值层返回基本类型便于单测，
 /// 格式化层（BuildLines）产出 label/value 行集合供 Cloud3DView 渲染。
-/// 输入取自 CloudData（Count/Loaded/SelCount/BoundsMin/BoundsMax），调用方负责事件驱动刷新（禁每帧重算）。
+/// 输入取自 EntityView 帧/选区与上传游标读数（Count/Loaded/SelCount/BoundsMin/BoundsMax），调用方负责事件驱动刷新（禁每帧重算）。
 /// </summary>
 public static class CloudStats
 {

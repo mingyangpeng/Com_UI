@@ -81,7 +81,7 @@ public sealed class PointFrame
     public long FrameId { get; }                      // 全局单调：渲染桥判同帧跳过重传、命令历史判引用
     public int Count { get; }                         // 上限 int.MaxValue（>2³¹ 明确不支持）
     public PointSchema Schema { get; }
-    public OpenTK.Mathematics.Vector3d Origin { get; }// ★ 地理锚点（数据边界语义，见 3.3）
+    public Origin3 Origin { get; }                    // ★ 地理锚点（Domain 本地类型，v2.1 排雷：公共表面禁 OpenTK——见 3.3）
     public Bounds3 Bounds { get; }                    // Build 缓存；空帧=空盒约定(Min≥Max)
 
     public float[] Xyz { get; }                       // 12B/点 恒有
@@ -105,7 +105,7 @@ public sealed class SpatialIndex                      // 体素哈希网格
     public int VoxelKey(Vector3 p);
 }
 ```
-**收益对账**：RandomSample/Outlier/Normals/Regist 四工具手搓网格+暴力邻域 → 统一一处；SOR 百万点计数从"每点一分配"变零分配。
+**收益对账**：RandomSample/Outlier/Normals/Regist 四工具手搓网格+暴力邻域 → 统一一处；SOR 百万点计数从"每点一分配"变零分配。**登记（2026-11-22 深扫）**：四工具迁移尚未排批——SpatialIndex 现仅 PointFrame.GetNormals 内部消费；QueryRadiusCount/QueryKnn 为"蓝图 API 等待消费者"状态（D3+ 迁移时接线），测试覆盖已就绪。
 **标量槽语义收窄（v2.1）**：只装**外部带来的**标量（强度/置信度）；几何派生量（高度）走着色器现算（现状已支持），不入槽不占内存。
 
 ### 3.3 渲染语义界定（v2.1 关键修正：Origin 不进渲染管线）
@@ -118,10 +118,10 @@ public sealed class SpatialIndex                      // 体素哈希网格
 public sealed class EntityView
 {
     public string Id { get; }                     // 文档内唯一（Do 前置校验）
-    public PointFrame Frame { get; }              // 换帧=一次引用赋值
+    public PointFrame Frame { get; internal set; }// 换帧=一次引用赋值（镜像桥需要 internal set——D3 命令接线后收敛）
     public double[] Transform { get; set; }       // 4x4 视图级（可逆）；工具输出=烘焙进新帧（不可逆）——严格分离
     public DisplayStyle Style { get; set; }
-    public SelectionMask Selection { get; }       // null=全未选；换帧清空（显式设置除外）；变换/样式保留
+    public SelectionMask Selection { get; internal set; }  // null=全未选；换帧清空（显式设置除外）；变换/样式保留
     public string Source { get; }
 }
 public sealed class SelectionMask
@@ -174,7 +174,7 @@ public interface IRenderBridge
 | PushAddUndo L2366 | AddEntityCmd | 按 Id 移除 |
 | Transform 快照 L2434-2438 | TransformEntityCmd | 恢复 before 矩阵 |
 
-派生（默认现行为）：ExtractSelectionCmd / MergeCmd / SetStyleCmd。**禁止**：宏命令/粒度重设计。
+派生（默认现行为）：ExtractSelectionCmd / MergeCmd / SetStyleCmd。**禁止**：宏命令/粒度重设计。**状态登记（2026-11-22 深扫）**：3 命令+Apply/Undo/Redo 已建成并通过 WorkbenchTests 预锁，**生产接线在 D3**（ICloudWorkbenchView 过渡面收缩时接入）——生产零调用为计划内状态，非死代码。
 
 ### 3.6 不变式与资源账
 1. 帧冻结后任何路径不可变数组；Wrap 路径"源缓冲不再变更"由构造契约锁定
@@ -194,7 +194,7 @@ Xyz 恒并入；可选槽取交集；ColorRgb 缺失源填白；Scalar 缺失省
 | 命令与撤销 | Apply 单入口；CloudUndo 快照栈 D3 退役 |
 | IO 管线 | readers→FrameBuilder→帧（Xyz 先行，Ply/Las/Csv 逐个迁）；writer 从帧导出（LAS 语义保持） |
 | 渲染对接 | **刷新责任映射表**（v2.1）：FrameReplaced→UploadFrame / Removed→RemoveVisual / Transformed→ApplyTransform / StyleChanged→ApplyStyle / SelectionChanged→ApplySelection / Added→UploadFrame+树刷新——桥接歧义消除 |
-| 算子执行 | 83 算子零改动；Cloud3D 侧 PayloadAdapter（载荷→FrameBuilder→帧），字段映射单测 100% |
+| 算子执行 | 83 算子零改动；Cloud3D 侧 CloudMirror.BuildFrame 承担载荷→帧适配（蓝图原名 PayloadAdapter，实际落位见 §六），字段映射单测 100% |
 | 配置与会话 | CloudConfigStore 原子写；坏 JSON 回默认语义不变；不做文档磁盘持久化 |
 | 错误与诊断 | Domain 抛类型化异常（InvalidPointFile 等）零日志依赖；边界打点→LogService |
 
@@ -209,9 +209,10 @@ Xyz 恒并入；可选槽取交集；ColorRgb 缺失源填白；Scalar 缺失省
 ```
 src/ComUI.Domain/          Points/  IO/
 src/Plugins/ComUI.Plugin.Cloud3D/
-    Workbench/             Document/ICommand/Commands(6)/EntityView/SelectionMask/PayloadAdapter
-    Cloud3DView.cs         组合根 ~1300 行（实现 ICloudWorkbench）
-    Controllers/           Keyboard/Toolbar/ParamsPanel/ToolRunner（消费接口）
+    Workbench/             Document/ICommand/Commands(3)/EntityView/SelectionMask/ICloudWorkbench/ICloudWorkbenchView
+                           + CloudMirror（镜像桥，D3 随 CloudData 退役清除）
+    Cloud3DView.cs         组合根 2247 行（实现 ICloudWorkbench；+Cloud3DView.Workbench/Mirror 分部）
+    （控制器平铺插件根）   CloudToolbarController/CloudParamsPanelController/CloudToolRunner（消费 ICloudWorkbenchView）
     Modes/ Render/         Measure/Regist + GlUploadQueue
     （保留）CloudXxx 纯函数/ToolIcons/ToolParamDialog/CloudTreePanel
 tests/ComUI.Core.Tests/    Core/ Cloud3D/ NodeGraph/ Domain/

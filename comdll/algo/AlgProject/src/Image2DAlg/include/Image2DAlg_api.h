@@ -46,6 +46,40 @@
 //            高斯已由 Blur method 0/1/2 覆盖，不另设入口避免语义漂移）+
 //            DenoiseNLMeans 非局部均值降噪
 //
+//   2.4.0  + GD&T 几何测量扩展 6 算子：DistanceTransform 距离变换 /
+//            FloodFill 泛洪填充（孔洞封闭）/ Remap 任意重映射（畸变校正
+//            通用底座）/ WarpPolar 极坐标展开（环形工件检测）/
+//            ContourHausdorff 双轮廓 Hausdorff 距离（形状偏差量化）/
+//            FitCircleBatch 批量圆拟合（焊盘/孔阵列）
+//
+//   2.5.0  + 对位拼接扩展 5 算子：PhaseCorrelateBatch 批量局部相位配准（大图
+//            分瓦片错位检测）/ OffsetRemap 偏移重采样（对位后内容回正）/
+//            MaskShiftRecheck 掩膜平移复核（缺陷确认/新增/消失统计）/
+//            StitchBlend 两图拼接融合（重叠区 X 向线性渐变混合）/
+//            TemplateAffineAlign 模板复合仿射对位（模板匹配粗对位 + ORB 精修）
+//            ——客户场景：对位/拼接流水线（golden align/缺陷复核/拼接 merge）
+//
+//   2.6.0  + 频域缺陷检测 / 匹配链路强化 5 算子：FourierSpectrum 幅度谱显示图
+//            （周期纹理的频域选点依据）/ PeriodicNotchFilter 陷波滤波去周期
+//            纹理（残差即缺陷增强图）/ MatchFeaturesFlann FLANN 大集合匹配
+//            （数千级描述子加速）/ MatchFeaturesSymmetric 双向互为最近匹配
+//            （交叉校验压误匹配）/ EstimateAffineFull 全仿射估计（6 DOF，
+//            含剪切/各向异性缩放）——批次 C：频域缺陷检测 + 匹配链路强化
+//
+//   2.7.0  + 标定域扩展 5 算子（全部 C API only——多位姿/多维数组输入 ABI v1
+//            节点无法承载，节点化需 ABI v2）：HandEyeCalib 手眼标定 AX=XB
+//            （5 方法直传 cv 枚举）/ ProjectPoints 3D→2D 投影 /
+//            UndistortImagePoints 图像点去畸变（迭代法）/ UndistortRectifyMap
+//            去畸变映射表（X 坐标图 CV_32F 位流，同 Remap map 输入口径）/
+//            CalibReprojectionStats 重投影误差统计
+//            ——来源：批次 C 4.3/4.4：手眼标定与标定增强
+//
+//   2.8.0  + 稳健拟合变体 3 算子（OpenCV 现成函数透传）：FitLineRobust 稳健
+//            直线拟合（cv::fitLine distType/param 全透传，M-estimator 稳健族）/
+//            FitEllipseAMS 椭圆 AMS 拟合（近似均方，对噪声/离群更稳）/
+//            FitEllipseDirect 椭圆 Direct 拟合（Fitzgibbon 直接最小二乘，
+//            偏心修正）——来源：批次 D 5.4：2D 稳健拟合变体
+//
 // 【通道语义】Image2DAlg_Image.channels 支持 1（灰度）/ 3（BGR）/ 4（BGRA），
 //   data 为紧排像素（行步长 = width * channels，无对齐填充）：
 //   * 通用算子保持输入真实通道数（1→1、3→3、4→4，alpha 随通道参与运算）；
@@ -71,7 +105,8 @@
 //     FreeBlobs / FreeContours / FreeDefects 释放（free 指针本身，调用方自行置空）；
 //   * 输入容器仅作只读视图，算子不修改输入，生命周期归调用方。
 //
-// 【线程性】无全局状态，各算子可多线程并发调用（Init/Cleanup 为占位）。
+// 【线程性】算子无共享状态，可多线程并发调用（Init/Cleanup 仅维护占位标志，
+//   不参与算子行为）。
 //
 // 【最小示例】
 //   Image2DAlg_Image src, bin;
@@ -97,7 +132,7 @@ extern "C" {
 /// 新增接口 → 次版本 +1；行为修正 → 补丁 +1。返回静态字符串，无需释放。
 IMAGE2DALG_EXPORT const char* Image2DAlg_GetVersion(void);
 
-/// 初始化（占位实现：本库无全局状态，算子可直接调用）。
+/// 初始化（占位实现：仅置位一个无功能影响的内部标志；算子无共享状态，可直接调用）。
 /// @return 恒 0；重复调用幂等。
 IMAGE2DALG_EXPORT int Image2DAlg_Init(void);
 
@@ -122,7 +157,8 @@ IMAGE2DALG_EXPORT void Image2DAlg_FreeImage(Image2DAlg_Image* image);
 /// 图像文件读取。
 /// [in]  img_path   文件路径（ANSI 编码；支持 png / tiff / jpg / jpeg）
 /// [out] out_image  固定输出 BGRA 4 通道（模块唯一强制 4 通道的接口，宿主契约）
-/// @return 0 成功；-1 空指针；-2 打开失败（路径不存在/格式不支持）；-4 内存不足。
+/// @return 0 成功；-1 空指针；-2 打开失败（路径不存在/格式不支持）；
+///         -3 源图通道数不支持（如 2 通道）；-4 内存不足。
 IMAGE2DALG_EXPORT int Image2DAlg_ReadImage(const char* img_path, Image2DAlg_Image* out_image);
 
 // ---------------- 通用处理（image → image） ----------------
@@ -141,7 +177,8 @@ IMAGE2DALG_EXPORT int Image2DAlg_Gamma(const Image2DAlg_Image* in, double gamma,
 /// 阈值化（输出 1 通道 0/maxval）。
 /// [in]  mode        0 固定二值 / 1 固定反二值 / 2 OTSU 自动阈值 /
 ///                   3 自适应均值 / 4 自适应高斯
-/// [in]  thresh      固定阈值（mode 0/1 有效；2~4 忽略）
+/// [in]  thresh      固定阈值（mode 0/1 有效；2~4 忽略；判定为 cv::THRESH_BINARY
+///                   严格大于口径，v == thresh 计入背景）
 /// [in]  maxval      超阈值赋值（常用 255）
 /// [in]  block_size  自适应窗口边长（mode 3/4 有效；偶数自动补奇，最小 3）
 /// [in]  C           自适应偏移常数（从邻域均值/加权均值中减去）
@@ -154,14 +191,15 @@ IMAGE2DALG_EXPORT int Image2DAlg_Threshold(const Image2DAlg_Image* in, int mode,
 /// 统一二值化（输出 1 通道）。相比 Threshold：补全 TRUNC/TOZERO、双阈值，且统一支持反转。
 /// 与 Threshold 的关系：本接口独立新增，不改变旧接口行为；mode 0~4 与 Threshold 语义一致。
 /// [in] mode
-///   0 固定二值      v >= thresh  -> maxval，否则 0
-///   1 固定反二值    v >= thresh  -> 0，否则 maxval
+///   0 固定二值      v > thresh  -> maxval，否则 0（cv::THRESH_BINARY 严格大于，
+///                   v == thresh 计入背景；mode 1 同口径）
+///   1 固定反二值    v > thresh  -> 0，否则 maxval
 ///   2 OTSU 自动阈值（双峰直方图；thresh 忽略）
 ///   3 自适应均值    光照不均场景（block_size/C 有效）
 ///   4 自适应高斯    光照不均场景（block_size/C 有效）
 ///   5 TRUNC 截断    v > thresh -> thresh，否则 v（保留灰度层次）
-///   6 TOZERO        v > thresh -> 0，否则 v
-///   7 TOZERO_INV    v > thresh -> v，否则 0
+///   6 TOZERO        v > thresh -> v，否则 0（保留超阈值灰度层次）
+///   7 TOZERO_INV    v > thresh -> 0，否则 v
 ///   8 双阈值·区间内前景  low <= v <= high -> maxval，否则 0（高亮带提取 / 背景抑制）
 ///   9 双阈值·区间外前景  v < low 或 v > high -> maxval，否则 0（暗/亮异常同时标记）
 ///  10 双阈值·三值化      v < low -> 0；low <= v <= high -> mid_val；v > high -> maxval
@@ -231,7 +269,8 @@ IMAGE2DALG_EXPORT int Image2DAlg_Crop(const Image2DAlg_Image* in,
 
 /// 旋转：绕图像中心旋转 angle 度并缩放 scale，输出与原图同尺寸。
 /// [in]  angle           逆时针角度（度，OpenCV 约定）
-/// [in]  scale           缩放系数（> 0）
+/// [in]  scale           缩放系数（> 0 才有意义；本接口不校验——0 = 输出全黑、
+///                       负值 = 中心对称翻转）
 /// [in]  interpolation  同 Resize
 /// 旋转后超出原图范围的部分填 0（黑）。
 IMAGE2DALG_EXPORT int Image2DAlg_Rotate(const Image2DAlg_Image* in, double angle, double scale,
@@ -321,7 +360,9 @@ IMAGE2DALG_EXPORT int Image2DAlg_AnalyzeContoursROI(const Image2DAlg_Image* in,
 ///                     缓冲共 2*out_points 个 float）
 /// [out] out_points    点个数（每个点占 2 个 float）
 /// [out] out_offsets   每条轮廓的起始"点索引"（int 数组，长度 = 轮廓数；malloc）
-///                     第 k 条轮廓的点 = out_xy[out_offsets[k]*2 .. out_offsets[k+1]*2)
+///                     第 k 条轮廓的点 = out_xy[out_offsets[k]*2 .. 终点*2)——
+///                     终点在 k+1 < out_contours 时取 out_offsets[k+1]、末条
+///                     轮廓取 out_points（offsets 无哨兵项，勿读 offsets[轮廓数]）
 /// [out] out_contours  轮廓条数
 /// 点序与 cv::findContours 一致（CHAIN_APPROX_SIMPLE 压缩拐点）；
 /// 无结果时各出参置 NULL/0、返回 0。释放用 Image2DAlg_FreeContourPoints。
@@ -338,17 +379,20 @@ IMAGE2DALG_EXPORT void Image2DAlg_FreeContourPoints(float* xy, int* offsets);
 /// [in]  method       cv::TemplateMatchModes 0~5（0/1 = SQDIFF 系）
 /// [out] out_score    得分：SQDIFF 系越小越好（0=完全一致），其余越大越好（1=归一化满值）
 /// [out] out_x/out_y  最佳匹配的模板左上角（图像坐标系）
+/// 无独立节点，语义由 alg.image2d.match_template_subpix 节点覆盖（其为严格超集）。
 IMAGE2DALG_EXPORT int Image2DAlg_MatchTemplate(const Image2DAlg_Image* image,
                                                const Image2DAlg_Image* templ, int method,
                                                double* out_score, int* out_x, int* out_y);
 
 /// 多尺度模板匹配：在 [scale_lo, scale_hi] 内以 scale_step 步进缩放模板逐一匹配，
 /// 取跨尺度最佳的位置 / 得分 / 尺度。
-/// [in]  scale_lo/hi/step  尺度范围与步进（step <= 0 或 lo > hi → -3；
+/// [in]  scale_lo/hi/step  尺度范围与步进（step <= 0、scale_lo <= 0 或 lo > hi → -3；
 ///                         遍历次数 = (hi-lo)/step + 1，注意范围别开太大）
 /// [out] out_scale         最佳尺度（实际使用的缩放系数）
 /// 某尺度下模板缩放后越出图像则跳过该尺度；所有尺度均越界 → -3。
 /// 结果坐标在图像坐标系（模板按该尺度缩放后贴上的左上角）。
+/// 无独立节点，语义由 alg.image2d.match_template_ex 节点覆盖（angle_lo=angle_hi
+/// 退化为纯尺度搜索，结果等价）。
 IMAGE2DALG_EXPORT int Image2DAlg_MatchTemplateMulti(const Image2DAlg_Image* image,
                                                     const Image2DAlg_Image* templ, int method,
                                                     double scale_lo, double scale_hi,
@@ -374,6 +418,8 @@ IMAGE2DALG_EXPORT int Image2DAlg_MatchTemplateMasked(const Image2DAlg_Image* ima
 ///                      MatchTemplate 的左上角语义不同）
 /// [out] out_angle      命中角度（度，逆时针）；[out] out_score 得分
 /// 两图通道必须一致。代价：每角度一次全图匹配，大图建议先粗搜。
+/// 无独立节点，语义由 alg.image2d.match_template_ex 节点覆盖（scale_lo=scale_hi
+/// 退化；Ex 输出模板中心坐标语义相同）。
 IMAGE2DALG_EXPORT int Image2DAlg_MatchTemplateRotated(const Image2DAlg_Image* image,
                                                       const Image2DAlg_Image* templ,
                                                       double angle_start, double angle_end,
@@ -404,6 +450,8 @@ IMAGE2DALG_EXPORT void Image2DAlg_FreeMatches(Image2DAlg_Match* matches);
 /// 模板匹配（ROI 版）：仅在 ROI 内匹配，命中左上角平移回全图坐标系。
 /// [in]  roi_x/y/w/h  同 ConnectedComponentsROI（w/h <= 0 = 全图；无交集 → -3）；
 ///                    模板大于 ROI → -3
+/// 无独立节点，语义由 alg.image2d.find_matches_roi 节点覆盖（max_matches=1 即
+/// 单目标 ROI 匹配）。
 IMAGE2DALG_EXPORT int Image2DAlg_MatchTemplateROI(const Image2DAlg_Image* image,
                                                   int roi_x, int roi_y, int roi_w, int roi_h,
                                                   const Image2DAlg_Image* templ, int method,
@@ -524,7 +572,8 @@ IMAGE2DALG_EXPORT int Image2DAlg_AbsDiff(const Image2DAlg_Image* in1,
 /// 最小二乘圆拟合（Kåsa 代数法，SVD 求解）。
 /// [in]  xy/count  点集（count >= 3，否则 -3）
 /// [out] out       圆心 / 半径 / 残差
-/// 共线、重合等退化输入可能得到无意义圆（不返回错误），调用方应结合 rms 判断质量；
+/// 退化输入口径：无解或 r² <= 0（完全重合等）→ -3；共线等仍可有解——可能得到
+/// 无意义大圆（不返回错误），调用方应结合 rms 判断质量；
 /// 典型合格拟合 rms 与输入噪声同量级。
 typedef struct Image2DAlg_CircleFit {
     double cx, cy;    // 圆心（像素）
@@ -559,6 +608,9 @@ IMAGE2DALG_EXPORT int Image2DAlg_FitCircleEx(const float* xy, int count,
 /// [in]  max_iters    RANSAC 迭代上限（< 1 按 1000）
 /// [in]  seed         随机种子（固定可复现）
 /// [out] out_inliers 内点索引数组（malloc，用 FreeInliers 释放；可为 NULL 不接收）
+///       （out_inlier_count 必填，NULL → -1）
+/// 返回：0 成功；-1 空指针；-3 count < 3 / threshold <= 0 / 无有效圆（内点 < 3）；
+///       -4 内存不足；-99 OpenCV 异常。
 IMAGE2DALG_EXPORT int Image2DAlg_FitCircleRobust(const float* xy, int count, double threshold,
                                                  int max_iters, unsigned int seed,
                                                  Image2DAlg_CircleFit* out,
@@ -596,7 +648,7 @@ IMAGE2DALG_EXPORT int Image2DAlg_FitEllipsesFromBinary(const Image2DAlg_Image* i
 IMAGE2DALG_EXPORT void Image2DAlg_FreeEllipses(Image2DAlg_EllipseFit* ellipses);
 
 /// 最小外接矩形拟合（旋转矩形）。
-/// [in]  count >= 3（否则 -3）
+/// [in]  count >= 3（否则 -3）；零面积退化（有效点重合）→ -3
 typedef struct Image2DAlg_RectFit {
     double cx, cy;        // 中心（像素）
     double width, height; // 边长（像素）
@@ -622,7 +674,7 @@ IMAGE2DALG_EXPORT int Image2DAlg_FitPoly(const float* xy, int count, int degree,
 
 /// 概率霍夫直线检测（线段端点输出）。
 /// [in]  in               二值/边缘图（先 Canny）
-/// [in]  rho              距离分辨率（像素，典型 1）
+/// [in]  rho              距离分辨率（像素，典型 1；rho <= 0 或 theta_deg <= 0 → -3）
 /// [in]  theta            角度分辨率（度，典型 1 → 内部转弧度）
 /// [in]  threshold        投票阈值（越大越严）
 /// [in]  min_line_length  最短线长（<= 0 不限）
@@ -649,7 +701,7 @@ IMAGE2DALG_EXPORT int Image2DAlg_HoughLinesPROI(const Image2DAlg_Image* in,
 /// 霍夫圆检测（HOUGH_GRADIENT）。
 /// [in]  in          灰度语义图（彩色先转灰度；检测前内部已建议先模糊——
 ///                   本接口不做预模糊，锐利二值图可能一无所获，调用方先接 Blur 节点）
-/// [in]  dp          分辨率倒数（1 = 与源图同分辨率）
+/// [in]  dp          分辨率倒数（1 = 与源图同分辨率；dp <= 0 或 min_dist <= 0 → -3）
 /// [in]  min_dist    圆心最小间距（防重复检出）
 /// [in]  param1      内部 Canny 高阈值
 /// [in]  param2      圆心投票阈值（越小圆越多）
@@ -702,6 +754,7 @@ IMAGE2DALG_EXPORT int Image2DAlg_RegionStats(const Image2DAlg_Image* in,
 /// 灰度直方图（256 bins，无掩膜）。
 /// [out] out_hist  调用方分配的 int[256]，各灰度级像素计数
 /// 彩色输入先转灰度。
+/// C API only（节点无法持有容器缓冲，节点化需 ABI v2）。
 IMAGE2DALG_EXPORT int Image2DAlg_Histogram(const Image2DAlg_Image* in, int out_hist[256]);
 
 /// 直方图相似度（cv::compareHist）。
@@ -709,6 +762,7 @@ IMAGE2DALG_EXPORT int Image2DAlg_Histogram(const Image2DAlg_Image* in, int out_h
 /// [in]  method       0 相关 CORREL（1=同）/ 1 卡方 CHISQR（0=同）/
 ///                    2 相交 INTERSECT（越大越像）/ 3 巴氏 BHATTACHARYYA（0=同）
 ///                    越界 → -3
+/// C API only（节点无法持有容器缓冲，节点化需 ABI v2）。
 IMAGE2DALG_EXPORT int Image2DAlg_CompareHist(const int* hist1, const int* hist2, int method,
                                              double* out_score);
 
@@ -781,7 +835,9 @@ IMAGE2DALG_EXPORT int Image2DAlg_WarpAffine(const Image2DAlg_Image* in,
                                             int interpolation,
                                             Image2DAlg_Image* out);
 
-/// 透视变换：dst(x,y) = 齐次投影 src(M · [x,y,1]ᵀ)。
+/// 透视变换：M 为 src→dst 前向映射（cv::warpPerspective 默认语义，非
+///                      WARP_INVERSE_MAP）——dst(x,y) 采样自
+///                      src(M⁻¹·[x,y,1]ᵀ 齐次归一化)，越界填 0。
 /// [in]  m              3x3 矩阵行主序（9 元素，可为 cv::getPerspectiveTransform 输出）
 /// [in]  out_w/out_h   输出画布尺寸（<= 0 → -3）
 /// [in]  interpolation  同 Resize
@@ -829,8 +885,10 @@ IMAGE2DALG_EXPORT int Image2DAlg_GoodFeatures(const Image2DAlg_Image* in, int ma
 
 /// 角点亚像素细化（梯度法，需初始角点附近有梯度结构）。
 /// [in]  pts/count   初始角点（如 HarrisCorners/GoodFeatures 的输出）
-/// [in]  win_size    搜索窗口边长（奇数，>= 3，典型 5~11）
-/// [out] out_points  malloc 数组（用 FreePoint2f 释放），细化失败的位置保持原值
+/// [in]  win_size    搜索窗口边长（仅校验 >= 3，否则 -3；当前实现固定 5x5
+///                   求解窗——该参数暂不影响细化行为，调大不等于更稳）
+/// [out] out_points  malloc 数组（用 FreePoint2f 释放）；异常结果兜底为负坐标
+///                   钳 0（不保证逐点还原原值，调用方可按需校验输出）
 IMAGE2DALG_EXPORT int Image2DAlg_CornerSubPix(const Image2DAlg_Image* in,
                                               const Image2DAlg_Point2f* pts, int count,
                                               int win_size, Image2DAlg_Point2f** out_points);
@@ -844,6 +902,7 @@ IMAGE2DALG_EXPORT int Image2DAlg_CornerSubPix(const Image2DAlg_Image* in,
 /// [in]  closed     != 0 = 闭合轮廓（findContours 输出）
 /// [out] out_xy     malloc 扁平点集 [x0,y0,...]（用 FreeContourPoints 释放）
 /// [out] out_count  逼近后顶点个数
+/// 逼近过度退化（epsilon 过大致结果 < 3 顶点）→ -3。
 IMAGE2DALG_EXPORT int Image2DAlg_ApproxPolyDP(const float* xy, int count, double epsilon,
                                               int closed, float** out_xy, int* out_count);
 
@@ -954,6 +1013,7 @@ typedef struct Image2DAlg_Descriptors {
 /// 注：SIFT 自 OpenCV 4.4.0 起进入主库 features2d（专利到期），本库
 ///     opencv_world440 已导出 cv::SIFT::create，可直接使用（无需 contrib/nonfree）；
 ///     AKAZE 对输入关键点统一按基尺度（原始分辨率尺度空间层）计算描述子。
+/// C API only（节点无法持有容器缓冲，节点化需 ABI v2）。
 IMAGE2DALG_EXPORT int Image2DAlg_ComputeDescriptors(const Image2DAlg_Image* in,
                                                     const Image2DAlg_Point2f* pts, int count,
                                                     int type, int n_features,
@@ -978,6 +1038,7 @@ IMAGE2DALG_EXPORT void Image2DAlg_FreeDescriptors(Image2DAlg_Descriptors* d);
 /// [out] out_count    比率测试后匹配对数
 /// 返回：0 成功；-1 空指针；-2 匹配对数 < 2（平坦图属正常）；
 ///       -3 参数越界或两描述子 type/dim/is_float 不一致；-4 内存不足；-99 OpenCV 异常。
+/// C API only（节点无法持有容器缓冲，节点化需 ABI v2）。
 IMAGE2DALG_EXPORT int Image2DAlg_MatchFeatures(const Image2DAlg_Descriptors* d1,
                                                const Image2DAlg_Descriptors* d2,
                                                const Image2DAlg_Point2f* pts1,
@@ -1043,6 +1104,7 @@ IMAGE2DALG_EXPORT int Image2DAlg_FindHomography(const Image2DAlg_OrbMatch* match
 /// 失败语义：-1 校验失败不写任何输出；-4/-99 时 *out_points/*out_count 已置
 /// NULL/0、out_desc 已清零（本库保证失败出口无残留缓冲）。
 /// 返回：0 成功；-1 空指针/空图；-4 内存不足；-99 OpenCV 异常。
+/// C API only（节点无法持有容器缓冲，节点化需 ABI v2）。
 IMAGE2DALG_EXPORT int Image2DAlg_BriskFeatures(const Image2DAlg_Image* in, int n_features,
                                                double contrast_threshold,
                                                Image2DAlg_Point2f** out_points, int* out_count,
@@ -1054,6 +1116,7 @@ IMAGE2DALG_EXPORT int Image2DAlg_BriskFeatures(const Image2DAlg_Image* in, int n
 /// [in]  contrast_threshold 见上方映射表（AKAZE threshold，float）
 /// 其余同 BriskFeatures（out_desc 为 AKAZE 描述子；关键点由 detectAndCompute
 /// 自产，无 ComputeDescriptors 对外部关键点的 class_id 约束）。
+/// C API only（节点无法持有容器缓冲，节点化需 ABI v2）。
 IMAGE2DALG_EXPORT int Image2DAlg_AkazeFeatures(const Image2DAlg_Image* in, int n_features,
                                                double contrast_threshold,
                                                Image2DAlg_Point2f** out_points, int* out_count,
@@ -1065,6 +1128,7 @@ IMAGE2DALG_EXPORT int Image2DAlg_AkazeFeatures(const Image2DAlg_Image* in, int n
 /// [in]  contrast_threshold 见上方映射表（SIFT contrastThreshold）
 /// 其余同 BriskFeatures（out_desc 为浮点描述子：is_float=1、fdata 有效）。
 /// 注：SIFT 自 OpenCV 4.4.0 起进入主库 features2d（同 ComputeDescriptors 的说明）。
+/// C API only（节点无法持有容器缓冲，节点化需 ABI v2）。
 IMAGE2DALG_EXPORT int Image2DAlg_SiftFeatures(const Image2DAlg_Image* in, int n_features,
                                               double contrast_threshold,
                                               Image2DAlg_Point2f** out_points, int* out_count,
@@ -1291,6 +1355,500 @@ IMAGE2DALG_EXPORT int Image2DAlg_DenoiseNLMeans(const Image2DAlg_Image* in,
                                                 double h, double h_color,
                                                 int template_window, int search_window,
                                                 Image2DAlg_Image* out);
+
+// ---------------- 2.4.0 批次：距离变换 / 泛洪填充 / 重映射 / 极坐标 / Hausdorff / 批量圆拟合 ----------------
+
+/// 距离变换（cv::distanceTransform 透传）：每个前景像素的值 = 到最近背景
+/// 像素的距离（背景 0）——骨架提取、自适应腐蚀半径、焊球内切圆半径估计。
+/// [in]  in             8U 单通道二值图（非 0 视为前景；其余深度/通道 -> -3）
+/// [in]  distance_type  1 = DIST_L1（快）/ 2 = DIST_L2（欧氏，精确）/ 3 = DIST_C
+///                      （棋盘距离；其他 -> -3）
+/// [in]  mask_size      3 / 5 = 近似掩膜（5 仅 L2 更准）；0 = DIST_MASK_PRECISE
+///                      （精确欧氏算法，仅 L2 支持）。distance_type 非 L2 时
+///                      必须为 3（否则 -3）
+/// [in]  dst_type       输出深度：5 = CV_32F（浮点距离，推荐）/ 0 = CV_8U
+///                      （整型距离，仅 L1 近似组合受 cv 支持）。mask_size = 0
+///                      时必须 5（否则 -3）
+/// [out] out            距离图：width/height 同输入、1 通道、data 为 dst_type
+///                      深度的紧排缓冲（CV_32F 时按 float 位流解读），用
+///                      Image2DAlg_FreeImage 释放
+/// 返回：0 成功；-1 空指针/空图；-3 参数/组合非法（distance_type、mask_size、
+///       dst_type 取值或与 distance_type 的搭配不支持）；-99 OpenCV 异常。
+/// 暂未节点化（后续按需，见 coverage matrix §五）。
+IMAGE2DALG_EXPORT int Image2DAlg_DistanceTransform(const Image2DAlg_Image* in, int distance_type,
+                                                   int mask_size, int dst_type,
+                                                   Image2DAlg_Image* out);
+
+/// 泛洪填充（cv::floodFill 透传）：从种子点出发，把与当前像素差在
+/// [lo_diff, up_diff] 容差内的连通同色区域重绘为 new_val——二值图孔洞封闭
+/// /区域填充的经典入口。
+/// [in]  in               仅支持 8U 单通道（其余 -> -3；cv::floodFill 的多通道
+///                        差值语义在工业孔洞封闭场景无稳定口径，不开放）
+/// [in]  seed_x/seed_y    种子点（像素坐标；越界 -> -3）
+/// [in]  new_val          重绘值（任意值合法，不做校验）
+/// [in]  lo_diff/up_diff  允许差下/上限（任意值合法，可为负/0）
+/// [out] out              填充后的图（width/height/channels 同输入，malloc 新
+///                        紧排缓冲，用 Image2DAlg_FreeImage 释放）
+/// [out] out_rect         被填充区域包围盒 [x, y, w, h]（cv::Rect 口径；可为
+///                        NULL 不接收）
+/// [out] out_filled       重绘像素个数（必填，NULL -> -1）
+/// 输入不被修改（内部拷贝工作副本后就地填充）。
+/// 返回：0 成功；-1 空指针/空图（含 out_filled）；-2 填充失败（底层返回 -1）；
+///       -3 非 1 通道/种子越界；-99 OpenCV 异常。
+/// 暂未节点化（后续按需，见 coverage matrix §五）。
+IMAGE2DALG_EXPORT int Image2DAlg_FloodFill(const Image2DAlg_Image* in, int seed_x, int seed_y,
+                                           double new_val, double lo_diff, double up_diff,
+                                           Image2DAlg_Image* out, int out_rect[4], int* out_filled);
+
+/// 任意重映射（cv::remap 透传）：out(x, y) = in(map1(x, y), map2(x, y))——
+/// 标定畸变校正（initUndistortRectifyMap 输出直接喂入）、自定义几何变换的
+/// 通用底座。
+/// [in]  in             输入图（1/3/4 通道）
+/// [in]  map1/map2      每像素源坐标 X/Y 图。契约：channels == 1 且 data 为
+///                      CV_32F 位流（w*h 个连续 float，缓冲长度 w*h*4 字节，
+///                      由调用方保证）——内部按 (h, w, CV_32F) 零拷贝视图
+///                      解读，不能经 Wrap 当 8U 读；channels 仅作契约校验
+/// [in]  interpolation  0 = INTER_NEAREST / 1 = INTER_LINEAR / 2 = INTER_CUBIC
+///                      （其他 -> -3；与 cv 枚举同值直传）
+/// [out] out            尺寸同输入（malloc 新紧排缓冲）
+/// in/map1/map2 宽高必须一致（否则 -3）。
+/// 返回：0 成功；-1 空指针/空图（in/map1/map2/out 任一为 NULL 或空容器）；
+///       -3 宽高不一致 / interpolation 非法 / map 契约不符（channels != 1）；
+///       -99 OpenCV 异常。
+/// 暂未节点化（后续按需，见 coverage matrix §五）。
+IMAGE2DALG_EXPORT int Image2DAlg_Remap(const Image2DAlg_Image* in, const Image2DAlg_Image* map1,
+                                       const Image2DAlg_Image* map2, int interpolation,
+                                       Image2DAlg_Image* out);
+
+/// 极坐标展开（cv::warpPolar 透传）：以圆心为中心、max_radius 为最大半径的
+/// 圆形区域展开为 dsize_w×dsize_h 矩形图——环形工件（点阵 COB/圆形基板）
+/// 检测展开：圆上等角度缺陷在展开图中等间距分布，便于条带式检测。
+/// [in]  dsize_w/dsize_h  输出宽/高（均须 > 0，否则 -3）
+/// [in]  center_x/center_y  展开圆心（像素坐标；不做越界校验，cv 允许圆心在图外）
+/// [in]  max_radius      最大展开半径（须 > 0，否则 -3）
+/// [in]  flags           0 = WARP_POLAR_LINEAR（直角极坐标条带）/
+///                       1 = WARP_POLAR_LOG（对数极坐标，径向尺度不变；
+///                       其他 -> -3）
+/// [out] out             dsize_w×dsize_h，通道数同输入（malloc 新紧排缓冲）
+/// 返回：0 成功；-1 空指针/空图；-3 flags/dsize/max_radius 非法；-99 OpenCV 异常。
+/// 暂未节点化（后续按需，见 coverage matrix §五）。
+IMAGE2DALG_EXPORT int Image2DAlg_WarpPolar(const Image2DAlg_Image* in, int dsize_w, int dsize_h,
+                                           double center_x, double center_y, double max_radius,
+                                           int flags, Image2DAlg_Image* out);
+
+/// 双轮廓 Hausdorff 距离（2D 双向最大-最小距离，暴力 O(n·m)）：
+/// max(max_a min_b ||a-b||, max_b min_a ||b-a||)——实测轮廓 vs 理论轮廓的
+/// 形状偏差量化（轮廓度评估的直接口径，matchShapes 的 Hu 矩之外的数值解）。
+/// [in]  xy_a/xy_b     扁平点数组 [x0,y0,x1,y1,...]（同 FitCircleEx 风格；
+///                     长度 count*2 个 float 由调用方保证）
+/// [in]  count_a/count_b  各自点数（均 >= 1，否则 -3）
+/// [out] out_distance  双向 Hausdorff 距离（像素；必填，NULL -> -1）
+/// 返回：0 成功；-1 空指针；-3 点数 < 1；-99 OpenCV 异常。
+/// 暂未节点化（后续按需，见 coverage matrix §五）。
+IMAGE2DALG_EXPORT int Image2DAlg_ContourHausdorff(const float* xy_a, int count_a,
+                                                  const float* xy_b, int count_b,
+                                                  double* out_distance);
+
+/// 批量圆拟合（焊盘阵列/孔阵列一次完成）：group_count 个独立点集逐组拟合，
+/// 组间互不影响；单组语义同 FitCircleRobust（threshold > 0，RANSAC 抗外点）/
+/// FitCircleEx（threshold <= 0，最小二乘）。
+/// [in]  xy             全部点扁平数组 [x0,y0,x1,y1,...]（按组顺序拼接；覆盖
+///                      group_offsets 末值个点，长度由调用方保证）
+/// [in]  group_offsets  长度 group_count+1 的前缀偏移数组：组 k 的点 =
+///                      xy[group_offsets[k]*2 .. group_offsets[k+1]*2)；
+///                      要求 group_offsets[0] == 0、单调不减（否则 -3）；末值 =
+///                      总点数由调用方保证（本接口无总点数入参，越界无从校验）
+/// [in]  group_count    组数（<= 0 -> -3）
+/// [in]  threshold      RANSAC 内点阈值（像素）：> 0 逐组走抗外点拟合，
+///                      <= 0 逐组走纯最小二乘
+/// [in]  seed           RANSAC 随机种子（固定可复现）
+/// [in]  max_iters      RANSAC 迭代上限（< 1 按 1000）
+/// [out] out_fits       每组拟合结果 {cx, cy, r, rms}；失败组各字段置 0
+/// [out] out_valid      每组有效性 1/0（点数 < 3 或拟合失败 = 0）
+/// 返回：0 成功（模块统一口径；成功组数 = out_valid 中 1 的个数，
+///       不承载在返回值上）；-1 空指针；-3 group_count <= 0
+///       或 group_offsets 非法（非 0 起/不单调/末值超界）；-99 OpenCV 异常。
+/// 暂未节点化（后续按需，见 coverage matrix §五）。
+IMAGE2DALG_EXPORT int Image2DAlg_FitCircleBatch(const float* xy, const int* group_offsets,
+                                                int group_count, double threshold,
+                                                Image2DAlg_CircleFit* out_fits,
+                                                unsigned char* out_valid,
+                                                unsigned int seed, int max_iters);
+
+// ---------------- 2.5.0 批次：批量相位配准 / 偏移重采样 / 掩膜复核 / 拼接融合 / 模板复合对位 ----------------
+
+/// 批量局部相位配准（大图局部错位检测）：两图按统一网格切 tile_w×tile_h 瓦片，
+/// 逐瓦片相位配准（口径同 Image2DAlg_PhaseCorrelate：灰度 + CV_32F + 默认窗），
+/// 每次瓦片 (dx,dy) 各异——晶圆/面板大图的局部错位分布检测。
+/// [in]  ref/moved      两张图（同尺寸同通道，否则 -3；彩色先转灰度）
+/// [in]  tile_w/tile_h  瓦片尺寸（>= 16 且 <= 图宽/高，否则 -3）。网格 cols =
+///                      width/tile_w、rows = height/tile_h（整除向下取整，余数
+///                      边缘条带裁掉不参与）；tile 索引行主序 index = r*cols + c，
+///                      瓦片起点 (c*tile_w, r*tile_h)
+/// [out] out_dx/out_dy/out_response  各 tile_count 个 double 的调用方预分配数组
+///                      （任一 NULL -> -1）：逐瓦片平移量与峰值响应 [0,1]；
+///                      response 低的瓦片原样输出，由调用方自行过滤
+/// [out] out_count      两段式容量契约（必填，NULL -> -1）：传入 = 三个输出数组
+///                      各自的容量；tile_count = cols*rows > 容量 -> -3 且
+///                      *out_count = tile_count（扩容后重调）；成功 *out_count =
+///                      tile_count
+/// 返回：0 成功；-1 空指针/空图；-3 tile 参数非法 / 两图尺寸通道不符 / 容量不足；
+///       -99 OpenCV 异常。
+IMAGE2DALG_EXPORT int Image2DAlg_PhaseCorrelateBatch(const Image2DAlg_Image* ref,
+                                                     const Image2DAlg_Image* moved,
+                                                     int tile_w, int tile_h,
+                                                     double* out_dx, double* out_dy,
+                                                     double* out_response, int* out_count);
+
+/// 偏移重采样（对位后内容回正）：dst(x, y) = src(x−dx, y−dy)——把"内容平移了
+/// (dx,dy)"的图搬回原位（对位流水线：对位输出 (dx,dy) 后按本口径重采样，内容
+/// 回到参考帧坐标）；越界区域补 0（BORDER_CONSTANT）。
+/// [in]  in             输入图（1/3/4 通道；输出与输入同尺寸同通道）
+/// [in]  dx/dy          平移量（像素，亚像素合法——插值口径见 interpolation）
+/// [in]  interpolation  0 = INTER_NEAREST（掩膜/二值图，避免插值产生非 0/255 的
+///                      灰度过渡）/ 1 = INTER_LINEAR（灰度/连续图；其他 -> -3）
+/// [out] out            同尺寸同通道（malloc 新紧排缓冲，用 Image2DAlg_FreeImage
+///                      释放）
+/// 返回：0 成功；-1 空指针/空图；-3 interpolation 非法；-99 OpenCV 异常。
+IMAGE2DALG_EXPORT int Image2DAlg_OffsetRemap(const Image2DAlg_Image* in, double dx, double dy,
+                                             int interpolation, Image2DAlg_Image* out);
+
+/// 掩膜平移复核（缺陷确认/新增/消失统计）：golden 掩膜的缺陷点 q 在 current 帧
+/// 出现在 q+(dx,dy)——先把 golden 掩膜平移采样 shifted(x, y) = golden(x−dx,
+/// y−dy)（最近邻，掩膜不做亚像素插值），再与 current 逐像素比对：
+///   out_matched = shifted≠0 且 current≠0（缺陷在预期偏移处复现——确认）
+///   out_new     = shifted==0 且 current≠0（golden 没有、current 新出现——新增）
+///   out_missed  = shifted≠0 且 current==0（golden 有、current 没有——消失）
+/// 与对位输出配套：dx/dy 来自对位结果（PhaseCorrelate/ORBAlign/ECCAlign 等），
+/// 符号语义 = golden 内容相对 current 平移 (dx,dy)。
+/// [in]  golden_mask/current_mask  两帧掩膜（均须 8U 单通道且同尺寸，否则 -3；
+///                      非 0 像素视为缺陷前景）
+/// [out] out_matched/out_new/out_missed  三类像素计数（必填，任一 NULL -> -1）
+/// 返回：0 成功；-1 空指针/空图；-3 非 8U 单通道/尺寸不一致；-99 OpenCV 异常。
+IMAGE2DALG_EXPORT int Image2DAlg_MaskShiftRecheck(const Image2DAlg_Image* golden_mask,
+                                                  const Image2DAlg_Image* current_mask,
+                                                  double dx, double dy,
+                                                  int* out_matched, int* out_new,
+                                                  int* out_missed);
+
+/// 两图拼接融合（拼接 merge）：next 的内容相对 base 平移了 (dx,dy)——next 的
+/// (0,0) 放置在 base 坐标系的 (floor(dx), floor(dy)) 处（与 PhaseCorrelate(base,
+/// next) 输出直接配套）。dx/dy 按 floor 取整后整数平移拼接（亚像素精拼先走
+/// OffsetRemap 预对齐再拼）。画布 = base 矩形 [0,w_b)×[0,h_b) ∪ next 矩形
+/// [fx,fx+w_n)×[fy,fy+h_n) 的包围盒（fx=(int)floor(dx), fy=(int)floor(dy)）。
+/// 融合规则：两图重叠区内沿 X 方向线性渐变——重叠列区间 [x0,x1)（x0 = 重叠
+/// 起点列，x1 = 重叠终点边界），weight_base(x) = (x1−x)/(x1−x0)，dst =
+/// base·w + next·(1−w)（逐像素按通道混合：起点列 w=1 全 base，沿 X 渐变到
+/// next 侧；重叠宽 1 像素时 w=0.5）；非重叠区直接拷贝来源图；矩形
+/// 不相交 = 直接放置（画布空隙为 0）。
+/// [in]  base/next      两张同通道图（通道数不一致 -> -3；尺寸可不同）
+/// [in]  dx/dy          next 相对 base 的平移量（像素；floor 取整后整数拼接）
+/// [out] out_origin_x/out_origin_y  base 的 (0,0) 在输出画布中的位置（必填，
+///                      任一 NULL -> -1）
+/// [out] out            画布（malloc 新紧排缓冲，用 Image2DAlg_FreeImage 释放；
+///                      通道数同输入；画布尺寸按输入动态确定，调用方读
+///                      out->width/height 使用）
+/// 返回：0 成功；-1 空指针/空图；-3 通道数不一致；-4 画布内存不足；-99 OpenCV 异常。
+IMAGE2DALG_EXPORT int Image2DAlg_StitchBlend(const Image2DAlg_Image* base,
+                                             const Image2DAlg_Image* next,
+                                             double dx, double dy,
+                                             int* out_origin_x, int* out_origin_y,
+                                             Image2DAlg_Image* out);
+
+/// 模板复合仿射对位（golden EB align / scan area align 二合一）：金样模板对位，
+/// 模板匹配粗对位（抗重复图案，限定搜索范围）+ ORB 精修三步复合，输出
+/// golden→current 的 2x3 仿射（行主序，与 ORBAlign/EstimateAffinePartial 同向：
+/// 图1 点 → 图2 点，可直接接 WarpAffine）。实现配方：
+///   1. 粗对位：多尺度×多角度模板匹配（口径同 MatchTemplateEx，TM_CCOEFF_NORMED；
+///      步进 = 区间非退化时 0.05 / 退化区间（lo==hi）只算单尺度/单角度），得
+///      (cx, cy, scale, angle, score)——cx/cy 为 golden 中心在 current 上的落点；
+///      旋转外接画布超出 current 尺寸的角度跳过（模板与 current 尺寸接近时
+///      大角度必然越界，属正常搜索边界而非失败；全尺度全角度无效 -> -2）；
+///   2. 粗变换：M_rough = T(cx,cy)·R(angle)·S(scale)·T(−golden 中心)，把 golden
+///      warpAffine 到 current 帧（尺寸 = current，INTER_LINEAR，越界补 0）；
+///   3. 精修：对 (warpedGolden, current) 做 ORB 匹配 + RANSAC 仿射估计（内部
+///      口径同 ORBAlign），得残差 m_local（warpedGolden → current）；
+///   合成：M_total = M_local ∘ M_rough（A = A_l·A_r，b = A_l·b_r + b_l）写入 m[6]。
+/// [in]  golden/current      金样模板图与当前图（彩色先转灰度）
+/// [in]  rough_scale_lo/hi   粗对位尺度区间（0 < lo <= hi，否则 -3；lo==hi 允许
+///                           = 只算单尺度）
+/// [in]  rough_angle_lo/hi   粗对位角度区间（度，lo <= hi，否则 -3；lo==hi 允许
+///                           = 只算单角度）
+/// [in]  n_features    ORB 特征点上限（>= 100，否则 -3——给足特征量）
+/// [in]  ratio         Lowe 比率测试系数（(0,1]，否则 -3）
+/// [in]  ransac_reproj_threshold  RANSAC 重投影阈值（像素，> 0，否则 -3）
+/// [out] m             2x3 行主序 golden→current（必填，NULL -> -1）
+/// [out] out_inliers   精修 RANSAC 内点数（仿射质量指标：>= 10 视为可靠；必填）
+/// [out] out_rough_score  粗对位得分（TM_CCOEFF_NORMED，越大越好；必填）
+/// 返回：0 成功；-1 空指针/空图；-2 粗对位失败（模板全尺度越界/得分无效）或
+///       精修匹配不足（< 3 对/内点 < 8——小样本仿射解不可信）或求解失败
+///       ——平坦图属正常失败；-3 参数越界；-99 OpenCV 异常。
+IMAGE2DALG_EXPORT int Image2DAlg_TemplateAffineAlign(const Image2DAlg_Image* golden,
+                                                     const Image2DAlg_Image* current,
+                                                     double rough_scale_lo, double rough_scale_hi,
+                                                     double rough_angle_lo, double rough_angle_hi,
+                                                     int n_features, double ratio,
+                                                     double ransac_reproj_threshold,
+                                                     double m[6], int* out_inliers,
+                                                     double* out_rough_score);
+
+// ---------------- 2.6.0 批次：频域缺陷检测 / 匹配链路强化 ----------------
+
+/// 幅度谱显示图（频域缺陷检测底座）：灰度 → CV_32F → 0 补边到最优 DFT 尺寸
+/// （cv::getOptimalDFTSize，宽高各自）→ 双通道复数 DFT（DFT_COMPLEX_OUTPUT）→
+/// 幅度 → log(1+mag) → min-max 归一化 [0,255]（全图同值时输出全 0）→ 象限重排
+/// （DC 居中）→ 裁剪回输入尺寸 → 8U 单通道。工业谱显示口径：未加窗，补边区
+/// 引入的边缘能量会进入谱图；裁剪只影响显示范围，DC 恒在中心——周期纹理
+/// （布纹/网纹/摩尔纹）在谱上呈关于 DC 对称的亮点对，是 PeriodicNotchFilter
+/// 选陷波点的直接依据。
+/// [in]  in    输入图（1/3/4 通道；彩色先转灰度）
+/// [out] out   与输入同尺寸的 8U 单通道谱显示图（malloc 新紧排缓冲，用
+///             Image2DAlg_FreeImage 释放）
+/// 返回：0 成功；-1 空指针/空图；-99 OpenCV 异常。
+IMAGE2DALG_EXPORT int Image2DAlg_FourierSpectrum(const Image2DAlg_Image* in, Image2DAlg_Image* out);
+
+/// 陷波滤波去周期纹理（频域缺陷增强）：频域陷波抑制周期性成分（布纹/网纹/
+/// 摩尔纹等规则纹理），被抑制掉的残差即缺陷增强——clean 图周期纹理消失、
+/// defect 图只剩缺陷响应。频域流程同 FourierSpectrum（0 补边 + DFT + DC 居中），
+/// 对每个陷波点 (cx,cy)（相对 DC 中心的偏移量，像素，可为负）及其共轭镜像点
+/// (−cx,−cy)（实信号频谱共轭对称；两点重合只清一次）清除半径 notch_radius
+/// 圆内的复数频谱（与 DC 中心重叠的陷波点自动跳过——保亮度与低频轮廓），
+/// 反重排 + IDFT（DFT_REAL_OUTPUT | DFT_SCALE，输出即实部）后裁剪回原尺寸。
+/// [in]  in            输入图（1/3/4 通道；彩色先转灰度）
+/// [in]  notch_xy      陷波点扁平数组 [cx0,cy0,cx1,cy1,...]（相对 DC 中心的
+///                     偏移量；选点依据 = FourierSpectrum 谱上关于 DC 对称的
+///                     亮点对），长度 notch_count*2 由调用方保证
+/// [in]  notch_count   陷波点个数（>= 1，否则 -3）
+/// [in]  notch_radius  抑制圆半径（像素，> 0，否则 -3；过大会伤及低频致图像发虚）
+/// [out] out_clean     去周期纹理图（与输入同尺寸 8U 单通道；IDFT 值域可能
+///                     轻微越界，saturate_cast 钳制；malloc 新紧排缓冲，用
+///                     Image2DAlg_FreeImage 释放）
+/// [out] out_defect    缺陷增强显示图（同尺寸 8U 单通道）：|原灰度 − clean|
+///                     逐像素绝对差按全图最大差归一化 ×255（最大差为 0 时
+///                     全黑——无周期成分被滤除）
+/// 返回：0 成功；-1 空指针/空图（in/out_clean/out_defect）；-3 notch 参数非法
+///       （notch_xy 空 / notch_count < 1 / notch_radius <= 0）；-99 OpenCV 异常。
+IMAGE2DALG_EXPORT int Image2DAlg_PeriodicNotchFilter(const Image2DAlg_Image* in,
+                                                     const double* notch_xy, int notch_count,
+                                                     double notch_radius,
+                                                     Image2DAlg_Image* out_clean,
+                                                     Image2DAlg_Image* out_defect);
+
+/// 描述子匹配（FLANN 加速版，契约同 MatchFeatures：kNN(2) + Lowe 比率过滤、
+/// 结果数组归 Image2DAlg_FreeOrbMatches 释放），匹配器换 FLANN 近似最近邻
+/// ——大描述子集合（数千级）显著快于暴力 BF。浮点描述子（SIFT）用 KD-Tree
+/// 索引，二进制（ORB/BRISK/AKAZE）用 LSH 索引；LSH 属近似检索、不保证返回
+/// 满 k 个邻居，邻居不足 2 的对与被比率过滤的对一样直接丢弃。
+/// [in]  d1/d2        两套描述子（type/dim/is_float 必须一致，否则 -3）
+/// [in]  pts1/pts2    与 d1/d2 行序一一对应的关键点（pts1[i] 即 d1 第 i 行的
+///                   关键点，pts2[i] 即 d2 第 i 行；数组长度须 >= d1/d2 的
+///                   count，本库无法校验，不足属调用方错误——同 MatchFeatures）
+/// [in]  ratio        Lowe 比率系数（(0,1]，越界 → -3）
+/// [out] out_matches  malloc 匹配点对数组（复用 Image2DAlg_OrbMatch 结构，用
+///                   Image2DAlg_FreeOrbMatches 释放）：x1/y1 = 图1 关键点，
+///                   x2/y2 = 图2 对应点，distance = 描述子距离（Hamming 或
+///                   L2，随 is_float）；比率过滤后 0 命中不是错误
+///                   （*out_matches = NULL、*out_count = 0、仍返回 0——LSH
+///                   近似 + 严比率下属正常，与 MatchFeatures 的 -2 出口不同）
+/// [out] out_count    匹配对数
+/// 返回：0 成功；-1 空指针/空描述子缓冲/描述子数为 0；-3 参数越界或两描述子
+///       type/dim/is_float 不一致；-4 内存不足；-99 OpenCV 异常。
+/// C API only（节点无法持有容器缓冲，节点化需 ABI v2）。
+IMAGE2DALG_EXPORT int Image2DAlg_MatchFeaturesFlann(const Image2DAlg_Descriptors* d1,
+                                                    const Image2DAlg_Descriptors* d2,
+                                                    const Image2DAlg_Point2f* pts1,
+                                                    const Image2DAlg_Point2f* pts2,
+                                                    double ratio,
+                                                    Image2DAlg_OrbMatch** out_matches,
+                                                    int* out_count);
+
+/// 描述子匹配（双向互为最近版）：正向 d1→d2 与反向 d2→d1 各做 BF kNN(k=2) +
+/// Lowe 比率过滤，只保留"互为最近"的配对——match m=(q→t) 保留当且仅当反向中
+/// t 的 Lowe 过滤后最优匹配是 q。交叉校验比单向比率测试更严（误匹配率更低，
+/// 代价是召回下降），其余契约（校验/输出/0 命中/内存归属）同 MatchFeaturesFlann
+/// （BF 匹配器：二进制 Hamming / 浮点 L2，同 MatchFeatures）。
+/// [in]  d1/d2        两套描述子（type/dim/is_float 必须一致，否则 -3）
+/// [in]  pts1/pts2    与 d1/d2 行序一一对应的关键点（同 MatchFeatures 口径）
+/// [in]  ratio        Lowe 比率系数（(0,1]，越界 → -3）
+/// [out] out_matches  malloc 匹配点对数组（复用 Image2DAlg_OrbMatch 结构，用
+///                   Image2DAlg_FreeOrbMatches 释放；0 命中 = NULL/0/返回 0）
+/// [out] out_count    匹配对数
+/// 返回：0 成功；-1 空指针/空描述子缓冲/描述子数为 0；-3 参数越界或两描述子
+///       type/dim/is_float 不一致；-4 内存不足；-99 OpenCV 异常。
+/// C API only（节点无法持有容器缓冲，节点化需 ABI v2）。
+IMAGE2DALG_EXPORT int Image2DAlg_MatchFeaturesSymmetric(const Image2DAlg_Descriptors* d1,
+                                                        const Image2DAlg_Descriptors* d2,
+                                                        const Image2DAlg_Point2f* pts1,
+                                                        const Image2DAlg_Point2f* pts2,
+                                                        double ratio,
+                                                        Image2DAlg_OrbMatch** out_matches,
+                                                        int* out_count);
+
+/// 全仿射估计（6 自由度：平移 + 旋转 + 各向异性缩放 + 剪切）——比
+/// EstimateAffinePartial（4 DOF）能表达剪切/各向异性形变（如视角倾斜的平面
+/// 工件），约束更弱、对误匹配更敏感；求解口径同 EstimateAffinePartial，
+/// 几何估计换 6 DOF 的 cv::estimateAffine2D（RANSAC）。
+/// [in]  matches/count            匹配点对（如 MatchFeatures / ORBAlign 输出；
+///                                 count >= 3，否则 -2）
+/// [in]  ransac_reproj_threshold  RANSAC 重投影阈值（像素，典型 3.0；<= 0 → -3）
+/// [out] m                        2x3 行主序，方向 in1 → in2（与 ORBAlign /
+///                                 EstimateAffinePartial 一致：图1 点 → 图2 点，
+///                                 可直接接 WarpAffine）；返回非 0 时不写入
+///                                 （保持调用方原值）
+/// [out] out_inliers              RANSAC 内点数（仿射质量指标：>= 10 视为可靠）；
+///                                 校验通过后清零，求解失败/异常时为 0
+/// 返回：0 成功；-1 空指针；-2 点数不足或无法求解；-3 参数越界；-99 OpenCV 异常。
+/// C API only（节点无法持有容器缓冲，节点化需 ABI v2）。
+IMAGE2DALG_EXPORT int Image2DAlg_EstimateAffineFull(const Image2DAlg_OrbMatch* matches,
+                                                    int count,
+                                                    double ransac_reproj_threshold,
+                                                    double m[6], int* out_inliers);
+
+// ---------------- 2.7.0 批次：手眼标定 / 投影 / 去畸变 / 重投影统计 ----------------
+// （来源：批次 C 4.3/4.4 手眼标定与标定增强；本批全部为标定域 C API only——
+//  多位姿/多维数组输入 ABI v1 节点无法承载，节点化需 ABI v2。kmat 均为 3x3
+//  行主序 9 值扁平数组；dist_coeffs 均为 cv 口径 (4/5/8/12/14) 项，
+//  dist_count == 0 表示无畸变（可传 NULL）。）
+
+/// 手眼标定 AX=XB（cv::calibrateHandEye 透传）：由机械手位姿链求解相机→机械手
+/// 固定变换。AX=XB 中 A = gripper2base（机械手控制器读取的位姿），B = target2cam
+/// （标定板位姿求解，如 SolvePnP）；X = cam2gripper。每位姿来源：gripper2base
+/// 来自机械手控制器，target2cam 来自标定板位姿求解（如 PnP）。
+/// [in]  gripper2base_rt  pose_count×6 扁平数组，每位姿 [rvec3, tvec3]
+///                        （旋转向量——cv 的 R 输入接受旋转向量，内部 Rodrigues
+///                        转矩阵；平移长度单位与控制器一致）
+/// [in]  target2cam_rt    pose_count×6 扁平数组，同上口径
+/// [in]  pose_count       位姿组数（最少 3 组不同位姿，>= 10 组更稳；< 3 → -2）
+/// [in]  method           0=TSAI 1=PARK 2=HORAUD 3=ANDREFF 4=DANIILIDIS
+///                        （直传 cv::HandEyeCalibrationMethod，已核对
+///                        opencv2/calib3d.hpp 枚举数值恰好同值；其他 → -3）
+/// [out] out_cam2gripper_rt  6 值 [rvec3, tvec3]：相机→机械手（cv 输出 3x3
+///                        旋转矩阵经 Rodrigues 转回旋转向量）
+/// 标定域 C API only，节点化需 ABI v2。
+/// 返回：0 成功；-1 空指针；-2 位姿组数不足；-3 method 越界；-99 OpenCV 异常
+/// （位姿共线/退化时 cv 内部求解抛异常）。
+IMAGE2DALG_EXPORT int Image2DAlg_HandEyeCalib(const double* gripper2base_rt,
+                                              const double* target2cam_rt, int pose_count,
+                                              int method, double* out_cam2gripper_rt);
+
+/// 3D→2D 投影（cv::projectPoints 透传）：世界点经 [R(rvec)|tvec] 变换、针孔
+/// 投影、畸变模型加畸变后落到像素坐标——靶标理论点 → 图像期望点（标定复核、
+/// 重投影误差统计的投影侧）。
+/// [in]  obj_pts      count×3 扁平点数组（X,Y,Z 逐点紧排，世界坐标系）
+/// [in]  count        点数（<= 0 → -3）
+/// [in]  rvec/tvec    3 值旋转向量 / 3 值平移
+/// [in]  kmat         3x3 内参（行主序 9 值）
+/// [in]  dist_coeffs  畸变系数（cv 口径 4/5/8/12/14 项）；dist_count == 0 =
+///                    无畸变（可传 NULL）
+/// [in]  dist_count   畸变系数个数（非 {0,4,5,8,12,14} → -3）
+/// [out] out_pts      count×2 扁平像素点（调用方预分配）
+/// [out] out_count    成功时回写 count
+/// 标定域 C API only，节点化需 ABI v2。
+/// 返回：0 成功；-1 空指针；-3 count/dist_count 非法；-99 OpenCV 异常。
+IMAGE2DALG_EXPORT int Image2DAlg_ProjectPoints(const double* obj_pts, int count,
+                                               const double* rvec, const double* tvec,
+                                               const double* kmat, const double* dist_coeffs,
+                                               int dist_count, double* out_pts, int* out_count);
+
+/// 图像点去畸变（单点/多点）：畸变像素坐标 → 理想（无畸变）像素坐标——
+/// 标定后的点级复核（如角点回验）。内部为 cv::undistortPoints 迭代法去畸变
+/// （默认 5 次迭代收敛阈值 0.01；OpenCV 4.4.0 无 undistortImagePoints 入口，
+/// 此即等价实现），P 传 kmat 使输出保持像素坐标口径（P 空则输出归一化坐标）。
+/// [in]  src_pts      count×2 扁平像素点（u,v 逐点紧排）
+/// [in]  count        点数（<= 0 → -3）
+/// [in]  kmat         3x3 内参（行主序 9 值）
+/// [in]  dist_coeffs/dist_count  同 ProjectPoints 口径
+/// [out] out_pts      count×2 扁平去畸变像素点（调用方预分配）
+/// 标定域 C API only，节点化需 ABI v2。
+/// 返回：0 成功；-1 空指针；-3 count/dist_count 非法；-99 OpenCV 异常。
+IMAGE2DALG_EXPORT int Image2DAlg_UndistortImagePoints(const double* src_pts, int count,
+                                                      const double* kmat, const double* dist_coeffs,
+                                                      int dist_count, double* out_pts);
+
+/// 去畸变映射表（cv::initUndistortRectifyMap 透传）：生成 new_w×new_h 网格的
+/// 畸变校正查表——R = 单位阵；new_kmat 为 NULL 时用 kmat（纯去畸变、不重投影）。
+/// [in]  kmat         3x3 内参（行主序 9 值）
+/// [in]  dist_coeffs/dist_count  同 ProjectPoints 口径
+/// [in]  new_kmat     重投影新内参（NULL = 用 kmat）
+/// [in]  new_w/new_h  输出映射表尺寸（<= 0 → -3）
+/// [out] out_map1     X（水平）坐标图：width=new_w、height=new_h、channels=1、
+///                    data 为 new_w*new_h 个 float 的 CV_32F 位流（w*h*4 字节，
+///                    按 (h, w, CV_32F) 解读）——与 Remap map 输入同构的 32F
+///                    位流口径；用 Image2DAlg_FreeImage 释放
+/// [out] out_map2     Y（垂直）坐标图（同口径；**必填**——cv::remap 断言
+///                    map1+map2 成对，缺一不可驱动 Remap）
+/// 注意：cv::initUndistortRectifyMap 的 CV_32FC1 模式同时产出 X/Y 两张坐标图
+/// （map2 为空仅发生在 CV_32FC2 打包模式，已核对 OpenCV 4.4.0 源码）。
+/// 链路：UndistortRectifyMap → (map1+map2) → Image2DAlg_Remap 畸变校正查表，
+/// 完全对称直接来源。
+/// 标定域 C API only，节点化需 ABI v2。
+/// 返回：0 成功；-1 空指针；-3 new_w/h、dist_count 非法；-99 OpenCV 异常。
+IMAGE2DALG_EXPORT int Image2DAlg_UndistortRectifyMap(const double* kmat, const double* dist_coeffs,
+                                                     int dist_count, const double* new_kmat,
+                                                     int new_w, int new_h,
+                                                     Image2DAlg_Image* out_map1, Image2DAlg_Image* out_map2);
+
+/// 重投影误差统计：obj_pts 经 [R|t]+K+畸变投影（内部直接调 cv::projectPoints）
+/// 后与实测 img_pts 逐点欧氏距离 = 重投影误差——标定质量闭环（mean 观察系统
+/// 偏差，rms/max 定位粗差点）。
+/// [in]  obj_pts      count×3 扁平点数组（同 ProjectPoints）
+/// [in]  img_pts      count×2 扁平实测像素点
+/// [in]  count        点数（<= 0 → -3）
+/// [in]  rvec/tvec/kmat/dist_coeffs/dist_count  同 ProjectPoints 口径
+/// [out] out_errors   count 个逐点误差（调用方预分配）
+/// [out] out_mean     误差均值（= sum/count）
+/// [out] out_rms      均方根误差（= sqrt(sum(e^2)/count)）
+/// [out] out_max      最大误差
+/// 标定域 C API only，节点化需 ABI v2。
+/// 返回：0 成功；-1 空指针；-3 count/dist_count 非法；-99 OpenCV 异常。
+IMAGE2DALG_EXPORT int Image2DAlg_CalibReprojectionStats(const double* obj_pts, const double* img_pts,
+                                                        int count, const double* rvec, const double* tvec,
+                                                        const double* kmat, const double* dist_coeffs,
+                                                        int dist_count, double* out_errors,
+                                                        double* out_mean, double* out_rms, double* out_max);
+
+// ---------------- 2.8.0 批次：稳健直线 / AMS·Direct 椭圆拟合 ----------------
+// （来源：批次 D 5.4：2D 稳健拟合变体。三算子均为 OpenCV 现成函数透传；
+//  点集输入为扁平 float 数组 [x0,y0,x1,y1,...]。与 FitLine / FitEllipse 经
+//  ImageProcessor 整数点接口（内部按像素取整）不同，本批直接透传 cv 接口、
+//  保留浮点精度。）
+
+/// 稳健直线拟合（cv::fitLine 透传，distType/param 全透传）。
+/// 与 FitLine 的差异：FitLine 固定 cv 默认 DIST_L2（最小二乘，外点会拉偏
+/// 结果）；本接口透传 M-estimator 稳健距离族——HUBER/WELSCH/FAIR 等低崩溃
+/// 代价函数迭代加权（按残差反比调权重），毛刺/离群点场景结果更稳。
+/// [in]  xy/count   点集（count >= 2，否则 -3）
+/// [in]  dist_type  M-estimator 距离类型，直传 cv::fitLine 的 distType
+///                  （已核对 opencv2/imgproc.hpp enum DistTypes 实测数值）：
+///                  1=DIST_L1 2=DIST_L2 3=DIST_C 4=DIST_L12 5=DIST_FAIR
+///                  6=DIST_WELSCH 7=DIST_HUBER；其他 → -3
+///                  （DIST_USER=-1 为用户自定义代价，本库不支持；枚举到
+///                  DIST_HUBER=7 为止，无 TRUNC）
+/// [in]  param      稳健代价函数参数 C（FAIR/C/WELSCH/HUBER 用；0 = cv 自动
+///                  取最优默认——FAIR 1.3998 / WELSCH 2.9846 / HUBER 1.345）
+/// [out] out        方向 / 线上一点 / 残差（结构同 FitLine；rms 复算口径同
+///                  FitLine——全体点到直线垂直距离（叉积模）的 RMS，反映
+///                  全体点（含离群点）对拟合直线的残差水平）
+/// 返回：0 成功；-1 空指针；-3 count < 2 或 dist_type 非 1~7；-99 OpenCV 异常。
+IMAGE2DALG_EXPORT int Image2DAlg_FitLineRobust(const float* xy, int count, int dist_type,
+                                               double param, Image2DAlg_LineFit* out);
+
+/// 椭圆拟合（AMS 法，cv::fitEllipseAMS 透传）：AMS = "Approximate Mean Square"
+/// 近似均方——在代数拟合代价上叠加一阶导数矩阵约束做广义特征值求解，对
+/// 噪声 / 离群点比 FitEllipse 的标准代数拟合更稳。
+/// [in]  xy/count  点集（count >= 5，否则 -3）
+/// [out] out       中心 / 全轴长（非半轴）/ 旋转角（转换口径同 FitEllipse：
+///                 cv RotatedRect 的 center/size/angle 直取）
+/// 注意：点近共线等退化输入 cv 内部求解可能抛异常 → -99（同 FitEllipse 先例）。
+/// 返回：0 成功；-1 空指针；-3 count < 5；-99 OpenCV 异常（退化输入）。
+IMAGE2DALG_EXPORT int Image2DAlg_FitEllipseAMS(const float* xy, int count,
+                                               Image2DAlg_EllipseFit* out);
+
+/// 椭圆拟合（Direct 法，cv::fitEllipseDirect 透传）：Fitzgibbon 直接最小二乘
+/// （偏心修正，4·Axx·Ayy − Axy² > 0 椭圆性约束），高偏心（细长）椭圆比标准
+/// 代数拟合残差更小。其余契约同 FitEllipseAMS。
+IMAGE2DALG_EXPORT int Image2DAlg_FitEllipseDirect(const float* xy, int count,
+                                                  Image2DAlg_EllipseFit* out);
 
 #ifdef __cplusplus
 }

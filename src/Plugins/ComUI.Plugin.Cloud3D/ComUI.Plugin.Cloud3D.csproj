@@ -17,6 +17,15 @@
 
   <ItemGroup>
     <ProjectReference Include="..\..\ComUI.Sdk\ComUI.Sdk.csproj" />
+    <!-- Domain 单份共享（D1）：Private=false=不拷输出（同 Sdk 单份原则），
+         插件侧经 PluginLoadContext 共享清单回退到宿主副本，避免类型身份分裂 -->
+    <ProjectReference Include="..\..\ComUI.Domain\ComUI.Domain.csproj" Private="false" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- 测试可见 internal（B4：ICloudWorkbenchView 过渡面/CloudToolRunner fake 单测用；
+         过渡面契约本身无法 public） -->
+    <InternalsVisibleTo Include="ComUI.Core.Tests" />
   </ItemGroup>
 
   <!-- 编译完成后把插件输出复制到 comdll/ui/Cloud3D（递归 + 原生库平铺，同 Image2D）；

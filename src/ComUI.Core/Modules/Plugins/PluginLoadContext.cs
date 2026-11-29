@@ -34,8 +34,9 @@ public sealed class PluginLoadContext : AssemblyLoadContext
     {
         var simple = name.Name ?? "";
 
-        // Sdk / common 契约 / 框架程序集：用宿主已加载的版本
+        // Sdk / Domain / common 契约 / 框架程序集：用宿主已加载的版本
         if (simple.Equals("ComUI.Sdk", StringComparison.OrdinalIgnoreCase) ||
+            simple.Equals("ComUI.Domain", StringComparison.OrdinalIgnoreCase) ||   // PM 评审通过 2026-11-22（Origin3 边界修复后；D1：ALC 共享清单 {Sdk}→{Sdk, Domain}，蓝图 §2 规则 5——集合封口，再有增补须重新报批）
             _defaultNames.Contains(simple) ||
             simple.StartsWith("System") || simple.StartsWith("Microsoft") || simple.StartsWith("WindowsBase") ||
             simple.StartsWith("Avalonia") || simple.StartsWith("Dock.") ||

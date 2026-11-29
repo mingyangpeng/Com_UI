@@ -132,7 +132,7 @@ public sealed class CloudToolOps : IDisposable
         return (clouds.ToArray(), string.IsNullOrWhiteSpace(message) ? null : message);
     }
 
-    // ==================== 4×4 行主序矩阵组装（与 CloudData.Xform 同契约：e[i*4+j]=M[i][j]，末列平移） ====================
+    // ==================== 4×4 行主序矩阵组装（与 EntityView.Transform 同契约：e[i*4+j]=M[i][j]，末列平移） ====================
 
     /// <summary>4×4 行主序矩阵乘 C = A×B。</summary>
     public static double[] MatMul(double[] a, double[] b)

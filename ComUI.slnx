@@ -3,6 +3,7 @@
     <Project Path="src/ComUI.Core/ComUI.Core.csproj" />
     <Project Path="src/ComUI.Host/ComUI.Host.csproj" />
     <Project Path="src/ComUI.Sdk/ComUI.Sdk.csproj" />
+    <Project Path="src/ComUI.Domain/ComUI.Domain.csproj" />
   </Folder>
   <Folder Name="/src/Plugins/">
     <Project Path="src/Plugins/ComUI.Plugin.NodeGraph/ComUI.Plugin.NodeGraph.csproj" />

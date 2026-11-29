@@ -3,6 +3,14 @@
 > 面向后期开发的全局地图：分层结构、每个模块的职责、扩展点、互联方式。
 > 交互规则与组件复用见 [CONVENTIONS.md](CONVENTIONS.md)；踩坑记录见 [BUGS.md](BUGS.md)。
 
+> **⚠ 2026-11-22 更新**：本文描述的是重构前的现状基线。重构蓝图与目标态见 [ARCHITECTURE-v2.md](ARCHITECTURE-v2.md)（权威）。已落地的重构增量（本文未覆盖）：
+> - **新工程 `src/ComUI.Domain/`**：点云数据契约层——PointFrame（不可变帧+地理锚点 Origin+记忆化 SpatialIndex 体素索引/法线）/PointSchema（槽位化）/FrameBuilder（拷贝+Wrap 零拷贝双路径）/XyzReader。仅依赖 OpenTK.Mathematics，零 UI/零 Sdk
+> - **Cloud3D 插件 Workbench/**：EntityView/DisplayStyle/SelectionMask/WorkbenchDocument（粒度化变更事件）/ICommand+3 命令（Remove/Add/Transform，Undo=反向命令无快照）
+> - **拆刀进度**：Cloud3DView.cs 3767→**2247** 行——CloudToolbarController（工具条 376 行）/CloudParamsPanelController（面板 518 行）/CloudToolRunner（17 工具 940 行）三控制器已迁出；**PM 收官签字通过（代码侧）**
+> - **共享设施**：AppPaths 下沉 Sdk（宿主/插件单份，Core 留垫片）；CloudConfigStore 原子写（temp+rename）；BusTopics 类型化注册表；tools/check_node_json.py 算子声明守卫
+> - **alg 子仓库边界**：comdll/algo/alg=挂载点（源码树），部署产物=AlgProject/DemoStitching；NodeJsonRegistry 跳过源码树（曾致 voxel_downsample 注册失败）
+> - 测试 136 基线 → **232**（Domain/Workbench/Store/BusTopics/工具条/面板/工具链/连线几何/作用域框行为测试）
+
 ## 总览：UI + Core + 插件（三层，契约横跨）
 
 ```

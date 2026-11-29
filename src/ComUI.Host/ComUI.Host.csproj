@@ -22,6 +22,8 @@
   <ItemGroup>
     <ProjectReference Include="..\ComUI.Sdk\ComUI.Sdk.csproj" />
     <ProjectReference Include="..\ComUI.Core\ComUI.Core.csproj" />
+    <!-- Domain 单份共享（D1）：宿主可解析 Domain 类型，部署进宿主输出（插件经 ALC 共享清单回退到宿主副本） -->
+    <ProjectReference Include="..\ComUI.Domain\ComUI.Domain.csproj" />
   </ItemGroup>
 
 </Project>

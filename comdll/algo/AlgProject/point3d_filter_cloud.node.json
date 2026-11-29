@@ -4,7 +4,7 @@
     "name": "点云滤波",
     "group": "3D 点云",
     "category": "处理",
-    "description": "点云滤波/降采样（PCL，method 0~9 全量）：体素质心/随机/等间隔/最远点采样、剔除非有限点、去重、直通/条件滤波、统计/半径离群剔除；未用参数保持默认跳过；输出无颜色（查看器按高度伪彩上色），in/out 点数并入节点消息"
+    "description": "点云滤波/降采样（PCL，method 0~13 全量）：体素质心/随机/等间隔/最远点采样、剔除非有限点、去重、直通/条件滤波、统计/半径离群剔除、近似体素降采样、复合条件滤波（1.7.0）、中值滤波（1.7.0）、格网最低点（1.7.0）；未用参数保持默认跳过；输出无颜色（查看器按高度伪彩上色），in/out 点数并入节点消息"
   },
   "runtime": "native",
   "assembly": "Point3DAlg.dll",
@@ -22,17 +22,17 @@
       "type": "int",
       "default": 0,
       "min": 0,
-      "max": 9,
-      "description": "0=voxel体素质心降采样 1=random随机采样 2=uniform等间隔采样 3=farthest最远点采样 4=removeNonFinite剔除非有限点 5=removeDuplicates去重 6=passThrough直通滤波 7=statisticalOutlier统计离群剔除 8=radiusOutlier半径离群剔除 9=conditionalXYZ条件滤波"
+      "max": 13,
+      "description": "0=voxel体素质心降采样 1=random随机采样 2=uniform等间隔采样 3=farthest最远点采样 4=removeNonFinite剔除非有限点 5=removeDuplicates去重 6=passThrough直通滤波 7=statisticalOutlier统计离群剔除 8=radiusOutlier半径离群剔除 9=conditionalXYZ条件滤波 10=approxVoxel近似体素降采样（大点云快速） 11=conditionalRemoval复合条件滤波（1.7.0，cond_op+六值区间，闭区间） 12=medianFilter中值滤波（1.7.0） 13=gridMinimum格网最低点（1.7.0，地面提取）"
     },
     {
       "name": "leaf_size",
-      "label": "体素边长(method 0)",
+      "label": "体素边长(method 0/10)",
       "type": "number",
       "default": 0.01,
       "min": 0.0001,
       "max": 1000000,
-      "description": "method 0：体素边长（三轴同值，>0；每格输出质心）"
+      "description": "method 0/10：体素边长（三轴同值，>0；method 0 每格输出质心，method 10 近似体素）"
     },
     {
       "name": "min_points_per_voxel",
@@ -207,12 +207,39 @@
     },
     {
       "name": "z_max",
-      "label": "Z上限(method 9)",
+      "label": "Z上限(method 9/11)",
       "type": "number",
       "default": 1000000,
       "min": -1000000,
       "max": 1000000,
-      "description": "method 9：z 上限"
+      "description": "method 9：z 上限（开区间，不含）；method 11：z 上界（闭区间，含；大于该值的点被剔除）"
+    },
+    {
+      "name": "cond_op",
+      "label": "条件组合(方法11)",
+      "type": "number",
+      "default": 0,
+      "min": 0,
+      "max": 1,
+      "description": "method 11：0=AND 三轴全部满足才保留 1=OR 任一轴满足即保留（复用方法 9 的六值区间参数，闭区间，±inf 无界）"
+    },
+    {
+      "name": "median_window",
+      "label": "中值窗口(方法12)",
+      "type": "number",
+      "default": 5,
+      "min": 3,
+      "max": 1000,
+      "description": "method 12：中值滤波窗口（>=3，偶数自动 +1；椒盐噪声/有序点云平滑）"
+    },
+    {
+      "name": "grid_cell",
+      "label": "格网边长(方法13)",
+      "type": "number",
+      "default": 1.0,
+      "min": 0.0001,
+      "max": 1000000,
+      "description": "method 13：格网边长（>0，与坐标同单位；每格保留 z 最低点——地面提取）"
     }
   ],
   "outputs": [

@@ -11,6 +11,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\..\ComUI.Sdk\ComUI.Sdk.csproj" />
+    <ProjectReference Include="..\..\ComUI.Domain\ComUI.Domain.csproj" Private="false" />
   </ItemGroup>
 
   <!-- 编译完成后把插件输出复制到 comdll/ui/NodeGraph -->

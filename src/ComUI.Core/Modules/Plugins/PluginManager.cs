@@ -80,6 +80,11 @@ public sealed class PluginManager
 
     public void LoadAll()
     {
+        // D1 宿主预载保证：先于 _defaultLoadedNames 快照与插件 ALC 创建，把 ComUI.Domain 装进默认 ALC。
+        // Domain 与 Core 同目录部署（Host 工程引用）；插件侧经 PluginLoadContext 共享清单回退到宿主副本，
+        // 类型身份一致（单份共享）。缺失/失败仅告警不阻断（回退默认解析，行为同旧行）。
+        EnsureDomainPreloaded();
+
         // 记录当前【默认 ALC】已加载的程序集名（Sdk / 框架 / common 契约），插件扫描时跳过，
         // 防止类型身份分裂。注意：必须查 AssemblyLoadContext.Default 而不是 AppDomain——
         // collectible ALC 卸载不完全时旧插件/OpenTK 程序集仍挂在进程上，
@@ -103,6 +108,28 @@ public sealed class PluginManager
     }
 
     // ==================== common ====================
+
+    /// <summary>预载 ComUI.Domain 进默认 ALC（D1）：必须在默认程序集名快照与任何插件 ALC 创建之前执行。</summary>
+    private void EnsureDomainPreloaded()
+    {
+        try
+        {
+            var coreDir = Path.GetDirectoryName(typeof(PluginManager).Assembly.Location);
+            if (string.IsNullOrEmpty(coreDir)) return;
+            var domainDll = Path.Combine(coreDir, "ComUI.Domain.dll");
+            if (!File.Exists(domainDll))
+            {
+                _log.Warn($"ComUI.Domain.dll 不在宿主输出目录（{coreDir}），跳过预载——Domain 将按默认解析加载");
+                return;
+            }
+            var asm = Assembly.LoadFrom(domainDll);   // 已加载时为幂等返回（F5 重载安全）
+            _log.Info($"共享域已预载: {asm.GetName().Name} v{asm.GetName().Version}");
+        }
+        catch (Exception ex)
+        {
+            _log.Warn($"ComUI.Domain 预载失败: {ex.Message}");
+        }
+    }
 
     private void LoadCommon()
     {

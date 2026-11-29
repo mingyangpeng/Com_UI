@@ -2,33 +2,8 @@ using OpenTK.Mathematics;
 
 namespace ComUI.Plugin.Cloud3D;
 
-/// <summary>选区纯函数（可测试）：全选/反选的字节掩码生成。</summary>
-public static class CloudSelection
-{
-    /// <summary>全选掩码（loaded 个 255）。</summary>
-    public static byte[] SelectAll(int loaded)
-    {
-        if (loaded < 0) throw new ArgumentOutOfRangeException(nameof(loaded));
-        var r = new byte[loaded];
-        Array.Fill(r, (byte)255);
-        return r;
-    }
-
-    /// <summary>反选（返回新掩码：255↔0）。返回选中数。</summary>
-    public static byte[] Invert(byte[] sel, int loaded, out int selected)
-    {
-        var r = new byte[loaded];
-        int n = 0;
-        for (int i = 0; i < loaded; i++)
-        {
-            r[i] = sel[i] == 255 ? (byte)0 : (byte)255;
-            if (r[i] == 255) n++;
-        }
-        selected = n;
-        return r;
-    }
-}
-
+// （D3c：CloudSelection 全选/反选字节掩码纯函数随 Sel 字节掩码表示退役——选区单一表示=SelectionMask，
+//   全选/反选=索引集构造经 ApplySelMask；本文件仅存 CloudCamera。）
 
 /// <summary>相机步进纯函数（可测试）：与拖拽 orbit 同公式（pitch 绕当前 right 轴），锁定竖直轴时忽略 pitch。</summary>
 public static class CloudCamera

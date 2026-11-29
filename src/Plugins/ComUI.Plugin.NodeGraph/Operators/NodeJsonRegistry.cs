@@ -55,6 +55,13 @@ public static class NodeJsonRegistry
 
         foreach (var file in Directory.EnumerateFiles(algoDir, "*.node.json", SearchOption.AllDirectories))
         {
+            // alg 子仓库源码树（comdll/algo/alg/**=submodule 挂载，integration/comui 声明）不参与
+            // 算子扫描——其目录无原生 DLL，部署产物在 AlgProject/DemoStitching（§十 子仓库边界）
+            var rel = Path.GetRelativePath(algoDir, file);
+            if (rel.StartsWith("alg" + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase) ||
+                rel.Equals("alg", StringComparison.OrdinalIgnoreCase))
+                continue;
+
             NodeJson? json = null;
             try
             {

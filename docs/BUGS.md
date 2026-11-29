@@ -470,3 +470,23 @@
 - **修复**（NodeEditorView.cs）：① 每条连线 Path 绑定 PointerPressed → SelectEdge(c)，e.Handled=true 防止画布 EditorPressed 把刚建立的选中立即清掉；② _selectedEdge 字段记录选中连线，选中时在彩色线之下垫 5.5px 白色高亮线（原色叠上保持类型色可辨）；③ Del 键删除选中连线（与节点删除互斥：选中连线即取消节点选中），删除后 RedrawEdges + ScheduleAutoRun + 日志；④ 点画布空白取消选中（EditorPressed 补 SelectEdge(null)，内部去重零开销）；⑤ 悬停连线光标变 Hand 提示可点。
 - **关键词**：连线, 点选, 删除, Path 命中区, SelectEdge, _selectedEdge, Del 键, 高亮
 - **教训**：① 细线条图元点中率低的通用解法：命中区与视觉分离——宽透明 Path 垫底接管命中（本项目用彩色实线自身接命中，选中高亮垫底），窄实线只负责显示；② 面板里 Del 删除多目标（节点/连线）时用互斥选中态（_selectedNode / _selectedEdge）保证删除目标唯一；③ 连线 PointerPressed 里必须 e.Handled=true，否则画布 EditorPressed 的 SelectEdge(null) 会立即把刚建立的选中清掉。
+
+---
+
+## BUG-087（Domain XyzReader 对齐审计发现）：现版 LoadXyz 对 NaN/Inf 坐标行照收——毒化包围盒与相机（2026-11-22，已修复）
+- **症状**：含 NaN/Inf 坐标行的 XYZ 文件导入后，非法点进入账本——包围盒计算、相机适配、高度着色全部被 ±∞/NaN 毒化；体感为"导入后视图异常/高度色带失真"。
+- **根因**：现版 `CloudPointIO.LoadXyz` 的 float.TryParse 未做 IsFinite 检查（float.TryParse 对 "NaN"/"Infinity" 字面量解析成功）——非法数据域与像素一致门无关（像素门只约束合法数据），属现版自身缺陷。
+- **修复（Domain XyzReader，跳行计数语义）**：TryParseCoord 增加 `float.IsFinite(v)` 检查——NaN/Inf 行按坏行跳过并计入 SkippedLines（不中断导入）。与 Cloud3DView 自身"避免 NaN 边界毒化"防御哲学对齐。
+- **验证夹具**：坐标含 NaN/Inf 的行 → 跳过计数、好点照常成帧；全部坏行 → 整文件级 InvalidPointFileException。
+- **关键词**：NaN, Inf, IsFinite, 坏行跳过, 包围盒毒化, LoadXyz, XyzReader
+- **教训**：① 解析器对数值域的校验 = IsFinite 级而非 TryParse 成功级——"能解析"≠"有数学意义"；② 非法数据行的处理语义（跳过/中断/保点降级）必须在解析器设计时显式裁定，不能靠默认行为。
+
+---
+
+## BUG-088（Domain XyzReader 对齐审计发现）：混列 XYZ 首个有色行之前的无色行致颜色整体错位丢失（2026-11-22，已修复）
+- **症状**：混列 XYZ 文件（有的行带 rgb、有的行不带）且**无色行出现在首个有色行之前**时，导入后整份颜色错位/异常——精化机制：现版 else 分支条件 `sawColor || parts≥6` 导致首个有色行之前的无色行**不入 cols 列表**，cols 与 pts 长度错位，错位的 ColorsRgb 下发后被下游拒收，表现为颜色整体丢弃。
+- **根因**：现版用"sawColor 状态 + 行级 has 标记"两阶段补色——状态机在首有色行前对无色行的记录缺失（列表跳过），行序依赖造成错位；本质是"用运行时标志位代替结构化两遍扫描"的脆弱设计。
+- **修复（Domain XyzReader，结构化两阶段）**：逐行记录 `(Has, R, G, B)` 四元组（无色行也占位）→ 统一扫描判定 sawColor → 补白扫描按行序对齐填充（200,200,200）——cols 与 pts 长度天然对齐，行序无关。
+- **验证夹具**：无色行在先的混列文件 → 点数与 rgb 长度对齐、有色行颜色保真、无色行补 200；无色-only 文件 → 无 rgb 槽。
+- **关键词**：混列, 颜色错位, sawColor, 两阶段扫描, 补白 200, LoadXyz, XyzReader
+- **教训**：① "逐行状态机 + 后处理补齐"应换成"结构化记录 + 统一扫描"——运行时布尔标志跨行累积状态是最易错位的模式；② 混列/可选列的解析器必须用"每行完整记录（含占位）"保证列数据与点数严格对齐；③ PM 裁定配套：颜色字节非法行（如 300）= 保点补 200（几何保全优先），与 087 的"坐标非法=跳行"分级处理——几何与属性的校验严格度不同。
