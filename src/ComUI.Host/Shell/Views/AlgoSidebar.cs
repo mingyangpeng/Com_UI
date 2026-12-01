@@ -442,7 +442,11 @@ public sealed class AlgoSidebar : UserControl
 
     public void Refresh()
     {
-        _root.Children.Add(_pipelineSection);
+        // 幂等：RefreshSidebars() 在启动与每次 F5 重载插件后都会调用；
+        // _pipelineSection 是 readonly 单例，重复 Add 会抛
+        // "The control StackPanel already has a visual parent StackPanel"。
+        if (!_root.Children.Contains(_pipelineSection))
+            _root.Children.Add(_pipelineSection);
         RefreshPipelines();
     }
 }
