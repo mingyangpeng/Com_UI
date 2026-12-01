@@ -93,6 +93,25 @@ cmake --build comdll/algo/alg/build --config Release
 # 4) 验证：python tools/audit_operators.py + python tools/gen_node_json.py check
 ```
 
+### 1.2.1 算子全量冒烟测试（验证每个算子真的能跑）
+
+```bash
+python tools/smoke_ops.py                       # 全量：逐个真实调用 DLL，输出 smoke_report.json
+python tools/smoke_ops.py --filter point3d      # 只跑 id 含 point3d 的算子
+python tools/smoke_ops.py --verbose             # 显示每个算子的 error/消息文本
+```
+
+框架严格复刻宿主 `NativeAlgoInvoker` 的 C ABI：按 node.json 的端口类型构造合成图像（棋盘+圆+纹理）与点云（平面/凸台/圆/轮廓，按算子语义选择形状）、按 `params` 顺序与 default 构造参数；每个算子在**独立子进程**执行（崩溃/堆损坏不扩散），检查返回码与输出数量是否匹配声明。状态：
+
+| 状态 | 含义 |
+|---|---|
+| PASS | rc=0 且输出数量 ≥ node.json 声明 |
+| NO-IN | rc=1 输入/路径未设置（**需真实数据**，非 bug：SICK 扫描目录、图像文件路径等） |
+| FAIL | rc=2/3/4 或输出不符——需调查 |
+| CRASH | 加载失败/导出缺失/异常/超时——需调查 |
+
+当前基线（105 个算子）：**100 PASS / 5 NO-IN（需真实数据）/ 0 FAIL / 0 CRASH**。几何类算子（圆拟合/bump 报表/轮廓逼近/特征对位）必须用对应形状的输入，普通平面点云会返回 rc=3/4（属正常参数校验，非 bug）。
+
 ### 1.3 五层对账（算子完整性一步核查）
 
 ```bash

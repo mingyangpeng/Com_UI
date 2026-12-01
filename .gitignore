@@ -20,6 +20,9 @@ output/
 # 已由子仓库自身 .gitignore 的 output/ 规则忽略，此处仅作说明
 # comdll/algo/alg/output/
 
+# 冒烟测试报告（每次运行重建）
+smoke_report.json
+
 # Python 缓存
 __pycache__/
 *.pyc
