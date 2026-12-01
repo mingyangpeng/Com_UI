@@ -19,7 +19,7 @@ FreeLibrary = kernel32.FreeLibrary
 FreeLibrary.argtypes = [wintypes.HMODULE]
 DONT_RESOLVE = 0x00000001
 
-ALG = r'comdll/algo/AlgProject'
+ALG = r'comdll/algo/alg/output'
 
 
 def probe(dll_path, methods):

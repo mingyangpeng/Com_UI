@@ -55,12 +55,23 @@ public static class NodeJsonRegistry
 
         foreach (var file in Directory.EnumerateFiles(algoDir, "*.node.json", SearchOption.AllDirectories))
         {
-            // alg 子仓库源码树（comdll/algo/alg/**=submodule 挂载，integration/comui 声明）不参与
-            // 算子扫描——其目录无原生 DLL，部署产物在 AlgProject/DemoStitching（§十 子仓库边界）
-            var rel = Path.GetRelativePath(algoDir, file);
-            if (rel.StartsWith("alg" + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase) ||
-                rel.Equals("alg", StringComparison.OrdinalIgnoreCase))
+            // 目录契约（C# + alg，无 AlgProject 中间层）：
+            //   alg/output/*.node.json        = 部署目录（cpp 标注生成的声明 + DLL 同目录）——唯一运行时来源
+            //   alg/integration/comui/*.json  = 子仓库自带参考声明，不注册（避免与 output 重复）
+            // assembly（DLL 名）相对 alg/output；source.files（"integration/comui/…"、"src/…"）相对 alg 根。
+            // DemoStitching 等外部注入算子仍以自身所在目录为基准。
+            var rel = Path.GetRelativePath(algoDir, file).Replace('\\', '/');
+            string dllDir, sourceDir;
+            if (rel.StartsWith("alg/output/", StringComparison.OrdinalIgnoreCase))
+            {
+                var algRoot = Path.Combine(algoDir, "alg");
+                dllDir = Path.Combine(algRoot, "output");
+                sourceDir = algRoot;
+            }
+            else if (rel.StartsWith("alg/integration/comui/", StringComparison.OrdinalIgnoreCase))
                 continue;
+            else
+                dllDir = sourceDir = Path.GetDirectoryName(file)!;
 
             NodeJson? json = null;
             try
@@ -73,17 +84,17 @@ public static class NodeJsonRegistry
             }
             if (json?.Node is null) continue;
 
-            var def = Build(json, Path.GetDirectoryName(file)!, log);
+            var def = Build(json, dllDir, sourceDir, log);
             if (def is not null)
             {
-                _jsonDirs[json.Node.Id] = Path.GetDirectoryName(file)!;   // 源码相对路径解析基准
+                _jsonDirs[json.Node.Id] = sourceDir;   // source.files 相对路径解析基准 = alg 子仓库根
                 log($"算子(JSON)已注册: {json.Node.Name} <{json.Node.Id}> ← {Path.GetFileName(file)}");
                 yield return def;
             }
         }
     }
 
-    private static NodeDef? Build(NodeJson json, string folder, Action<string> log)
+    private static NodeDef? Build(NodeJson json, string dllDir, string sourceDir, Action<string> log)
     {
         try
         {
@@ -94,14 +105,14 @@ public static class NodeJsonRegistry
             NativeAlgoInvoker? native = null;
             if (json.Runtime.Equals("dotnet", StringComparison.OrdinalIgnoreCase))
             {
-                var asmPath = Path.Combine(folder, json.Assembly);
+                var asmPath = Path.Combine(dllDir, json.Assembly);
                 if (!File.Exists(asmPath)) throw new Exception($"找不到程序集 {json.Assembly}");
                 asm = Assembly.LoadFrom(asmPath); // 默认上下文：重复加载自动复用
             }
             else if (json.Runtime.Equals("native", StringComparison.OrdinalIgnoreCase))
             {
                 // native：C++ DLL + 统一 C ABI——加载时按 JSON 自动生成调用壳（宿主侧 marshal），第三方零 C# 代码
-                var dllPath = Path.Combine(folder, json.Assembly);
+                var dllPath = Path.Combine(dllDir, json.Assembly);
                 if (!File.Exists(dllPath)) throw new Exception($"找不到原生库 {json.Assembly}");
                 native = new NativeAlgoInvoker(dllPath, json.Method ?? throw new Exception("runtime=native 需要 method"));
                 _nativeMeta[json.Node.Id] = (json.Assembly, json.Method);   // C++ 导出用：DLL 名 + 入口
@@ -164,7 +175,7 @@ public static class NodeJsonRegistry
         }
         catch (Exception ex)
         {
-            log($"算子 JSON 注册失败 [{json.Node.Id}] ({folder}): {ex.Message}");
+            log($"算子 JSON 注册失败 [{json.Node.Id}] ({dllDir}): {ex.Message}");
             return null;
         }
     }

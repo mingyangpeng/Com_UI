@@ -33,46 +33,64 @@ comdll/algo/<你的名称>/
 
 ### 1.0 alg 源码以 submodule 引入（源码更新不用手动拷贝）
 
-`comdll/algo/alg` 是 git submodule，指向 `https://github.com/mingyangpeng/alg.git` 的 `main` 分支，**只提供源码**（`src/` 与 `integration/comui/*.cpp`）。运行时目录 `comdll/algo/AlgProject` 保持原样：node.json + 本地编译的 DLL + 源码快照，宿主的硬编码路径不变。
+`comdll/algo/alg` 是 git submodule，指向 `https://github.com/mingyangpeng/alg.git` 的 `main` 分支，**自包含**：源码（`src/`、`integration/comui/*.cpp` 带 `@comui-node` 标注）+ 第三方库 `thrid/`（头文件 + 预编译 lib/DLL，二进制经 Git LFS 提交）。部署目录 = **`comdll/algo/alg/output/`**（与顶层 CMakeLists.txt 同级，子仓库 .gitignore 已忽略）：脚本生成的 node.json + 本地编译的 DLL + 第三方运行时 DLL，宿主从这里同时读 node.json 与 DLL。旧 `comdll/algo/AlgProject` 中间层已于 2026-12-01 废弃删除。
 
-- submodule 配置了 `shallow = true` + `filter = blob:none` + 稀疏检出（`src/`、`integration/comui/`），只拉约 7 MB，**不会下载 `thrid/` 下 2 万个第三方源码文件**。
-- DLL 由本地编译产生，**不在 submodule 里**，同步脚本不碰 DLL。
-- submodule 里的 node.json（在 `integration/comui/`）不直接使用；运行时 node.json 始终由本地 `gen_node_json.py` 从 cpp 标注生成（见 §1.1）。
+- submodule 配置了 `shallow = true` + `filter = blob:none` + 稀疏检出（`src/`、`integration/comui/`、`tests/`、`thrid/`）。
+- **2026-12-01 起 `thrid/` 的 476 个 lib/DLL 经 Git LFS 提交**（commit `da35a86` + `3b18e28`），仓库自包含，**不再依赖外部 `D:/pmy/alg/thrid` 或 junction**。首次补 thrid 稀疏检出会按需下载 2 万文件 + LFS 对象（建议配代理 + 装 git-lfs）。
+- DLL 由本地编译产生（见 §1.2 `build_alg.py`），编译产物不进 submodule。
+- submodule 自带的 `integration/comui/*.node.json` **仅作参考，不直接使用**；运行时 node.json 始终由 `gen_node_json.py` 从 cpp 标注生成到 `alg/output/`（见 §1.1）。
 
 首次初始化 / 日常更新：
 
 ```bash
-python tools/sync_alg.py init                       # 首次：注册 submodule + 浅克隆 + 稀疏检出（约 7 MB）
-git -C comdll/algo/alg fetch origin && git -C comdll/algo/alg checkout origin/main   # 日常：更新到远程最新
+python tools/sync_alg.py init                       # 首次：注册 submodule + 浅克隆 + 稀疏检出（仅 src/integration）
+python tools/build_alg.py build                     # 一键：fetch+ff → 补 tests/thrid 稀疏检出 → 编译 → 部署 → 校验 → ctest
 
-python tools/sync_alg.py status                      # 查看有哪些源码会变化（只读）
-python tools/sync_alg.py sync --write                # 同步源码到 AlgProject + 重建 node.json + check 校验
+python tools/sync_alg.py status                      # dry-run：node.json 与标注将发生的变化（只读）
+python tools/sync_alg.py sync --write                # 从 cpp 标注重建 node.json 到 alg/output + check 校验
+python tools/build_alg.py env                        # 体检构建环境（CMake/VS/thrid 完整性/LFS 指针）
 ```
 
-`init` 封装了「no-checkout 注册 → 稀疏检出 → checkout」的顺序：直接 `git submodule update --init` 也能用，但会检出 `thrid/` 下 2 万个文件（慢）。filter/shallow 配置在 `.gitmodules`（会提交），稀疏检出在 submodule 本地 `.git/info/`（不提交），所以由 `init` 封装。若本机需代理，先设 git 全局代理再 `init`。
+`init` 封装了「no-checkout 注册 → 稀疏检出 → checkout」的顺序（默认不含 thrid，避免首次拉 2 万文件）；`build_alg.py` 在构建时按需补 `tests/`、`thrid/`。filter/shallow 配置在 `.gitmodules`（会提交），稀疏检出在 submodule 本地 `.git/info/`（不提交）。若本机需代理，先设 git 全局代理。
 
-`sync --write` 做四件事：① 拷 `src/**` 和 `integration/comui/{*.cpp,comui_native_abi.h}` 到 AlgProject（本地 cpp 的 `@comui-node` 标注会在第 ② 步恢复）；② `backfill` 从现有 node.json 反向恢复标注；③ `gen` 从标注重新生成 node.json；④ `check` 三方校验。若 alg 新增了导出函数但 node.json 没有声明，`check` 会报未匹配，需人工在 cpp 补标注后重跑 `gen --write`。若只需同步源码不动 node.json，加 `--skip-json`。
+`sync --write` 做两件事：① `gen --write` 从子仓库 cpp 标注重新生成 node.json 到 `alg/output`；② `check` 一致性校验（标注 ↔ node.json ↔ source.files 引用存在性）。若 alg 新增了导出函数但 cpp 没有标注，`check` 会报"导出函数无标注"，需人工在子仓库 cpp 补标注后重跑。源码不再需要本地副本（旧架构的 AlgProject 源码快照已废弃）——C++ 导出工程（CppExporter）直接从 alg 子仓库读 `source.files`。
 
 ### 1.1 从 C++ 标注生成 node.json（批量算子推荐）
 
-大批 native 算子的 `*.node.json` 不必手写：`tools/gen_node_json.py` 把 **C++ 导出函数上方的标注当作单一事实源**，自动生成/校验声明。当前 `AlgProject` 的 **105 个算子**已全部迁移到标注，可直接用 `check` 守护一致性。
+大批 native 算子的 `*.node.json` 不必手写：`tools/gen_node_json.py` 把 **C++ 导出函数上方的标注当作单一事实源**（标注写在子仓库 `integration/comui/*_comui.cpp`，随源码提交），自动生成/校验声明到 `alg/output/`。当前 **105 个算子**已全部迁移到标注，可直接用 `check` 守护一致性。
 
-> **json 归属（2026-11-22 起生效）**：上游 alg 仓库**不再提供 node.json**——运行时的 node.json 一律由本地 `gen_node_json.py` 从 cpp 标注生成并管理（submodule 挂载点里的 json 视为上游遗留产物，管线设计性忽略；NodeJsonRegistry 也跳过该源码树）。**alg 会话 pull 之后必须跑 `sync_alg.py sync --write`**——漏跑 = 新算子声明不落地 + DLL 不重建 = 注册失败。
+> **json 归属（2026-12-01 更新）**：node.json 的权威源 = 子仓库 cpp 的 `@comui-node` 标注；运行时 node.json 由 `gen_node_json.py` 生成到 `alg/output/`（子仓库自带的 `integration/comui/*.node.json` 仅作参考，NodeJsonRegistry 跳过不注册）。**alg 会话 pull 之后必须跑 `sync_alg.py sync --write`**——漏跑 = 新算子声明不落地 + DLL 不重建 = 注册失败。
 
 ### 1.2 原生 DLL 重建与部署（json/DLL 版本失配修复）
 
-症状：`算子 JSON 注册失败 ... Unable to find an entry point named 'XXX' in DLL` = 部署的 DLL 旧于 json 声明（新入口点未编入）。修复流程：
+症状：`算子 JSON 注册失败 ... Unable to find an entry point named 'XXX' in DLL` = 部署的 DLL 旧于 json 声明（新入口点未编入）。
+
+**一键修复（推荐）**——`tools/build_alg.py` 串起全链路：
 
 ```bash
-# 1) thrid SDK 用 junction 零拷贝链接（alg 主仓 D:/pmy/alg/thrid；用完删除）
-cmd /c "mklink /J comdll\algo\alg\thrid D:\pmy\alg\thrid"
-# 2) 配置 + Release 构建（首次全量约 10 分钟；产物在 comdll/algo/alg/build/output/Release/）
-cmake -S comdll/algo/alg -B comdll/algo/alg/build -DCMAKE_BUILD_TYPE=Release
+python tools/build_alg.py env                  # 体检（CMake/VS/thrid/LFS）
+python tools/build_alg.py build                # fetch+ff → 补稀疏检出 → 源码同步 → 编译 → 部署 → gen check → 六层对账 → LoadLibrary → ctest
+python tools/build_alg.py build --no-pull      # 不拉代码，用当前源码重编
+python tools/build_alg.py build --no-test      # 跳过 ctest（省约 1 分钟）
+python tools/build_alg.py build --no-clean     # 保留 build 目录排错
+```
+
+脚本要点：
+- thrid 用**子仓库自带**的 `comdll/algo/alg/thrid`（LFS），无需 junction/外部 SDK。
+- 通过 VS DevShell 初始化 MSVC（`cl.exe`），自动清理重复的代理环境变量。
+- 部署 6 个 DLL（CommonAlg / Shapely2DCore / Shapely3DCore / Image2DAlg / Point3DAlg / BusinessAlg）+ `libomp140.x86_64.dll`（System32）+ 第三方运行时 DLL（thrid 各 bin：opencv/PCL/geos/OpenNI2，跳过 debug 版）到 `alg/output`，旧文件不备份（开发阶段）。
+- ctest 自动把 thrid 各 `bin`（opencv/PCL/geos）加进 PATH，避免 `0xc0000135`（缺运行时 DLL）。
+- 校验：`gen_node_json.py check` + `audit_operators.py`（六层对账）+ 真实 `LoadLibrary`（含依赖解析）。
+
+手工分步（排错用）：
+
+```bash
+# 1) 确认 thrid 完整：git -C comdll/algo/alg sparse-checkout add thrid；git -C comdll/algo/alg lfs pull
+# 2) 配置 + Release 构建（顶层 CMakeLists.txt 已配置产物直接输出到 alg/output/）
+cmake -S comdll/algo/alg -B comdll/algo/alg/build -G "Visual Studio 17 2022" -A x64
 cmake --build comdll/algo/alg/build --config Release
-# 3) 部署：build/output/Release/{Point3DAlg,Image2DAlg,BusinessAlg,CommonAlg,ShapelyAlg}.dll → AlgProject/
-#    新增算子的 node.json 若上游未提交（json 本地生成），从 alg/integration/comui/ 拷到 AlgProject/
-# 4) 清理：删 junction（rm thrid）与 build 目录（约 189MB）
-# 5) 验证：python tools/audit_operators.py（五层对账，见下）+ check_node_json + 宿主启动日志 0 注册失败
+# 3) 兜底部署：libomp140.x86_64.dll（System32）+ 第三方运行时 DLL（thrid 各 bin）→ alg/output/
+# 4) 验证：python tools/audit_operators.py + python tools/gen_node_json.py check
 ```
 
 ### 1.3 五层对账（算子完整性一步核查）
@@ -80,7 +98,7 @@ cmake --build comdll/algo/alg/build --config Release
 ```bash
 python tools/audit_operators.py
 ```
-逐层报告：① 源声明（submodule integration/comui）② 部署声明（AlgProject）双向差集 ③ 部署 DLL 文件在位 ④ 双方 assembly/method 一致性 ⑤ **DLL 导出表验证**（LoadLibraryEx DONT_RESOLVE + GetProcAddress，与运行时 NativeAlgo 同款解析 API——json 声明的每个 method 必须真在导出表里）。任一层缺口直接点名到算子。
+逐层报告：① 源声明（submodule integration/comui）② 部署声明（alg/output）双向差集 ③ 部署 DLL 文件在位 ④ 双方 assembly/method 一致性 ⑤ **DLL 导出表验证**（LoadLibraryEx DONT_RESOLVE + GetProcAddress，与运行时 NativeAlgo 同款解析 API——json 声明的每个 method 必须真在导出表里）。任一层缺口直接点名到算子。
 
 标注写在 `integration/comui/*_comui.cpp` 的导出函数正上方（JSONC）：
 

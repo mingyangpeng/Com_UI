@@ -16,12 +16,9 @@ output/
 .idea/
 *.user
 
-# 第三方运行时依赖 DLL（体积大/调试版，本地依赖，不进仓库）
-comdll/algo/AlgProject/opencv_world*.dll
-comdll/algo/AlgProject/OpenNI2.jni.dll
-
-# DLL 替换时生成的本地备份
-comdll/algo/AlgProject/*.dll.old-*
+# alg 子仓库部署目录（编译 DLL + 第三方 DLL + 生成的 node.json）——
+# 已由子仓库自身 .gitignore 的 output/ 规则忽略，此处仅作说明
+# comdll/algo/alg/output/
 
 # Python 缓存
 __pycache__/

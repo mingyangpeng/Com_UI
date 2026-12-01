@@ -6,9 +6,9 @@ import json
 import glob
 import io
 
-ALG = r'comdll/algo/AlgProject'
+ALG = r'comdll/algo/alg/output'
 os.add_dll_directory(os.path.abspath(ALG))
-os.add_dll_directory(os.path.abspath(r'comdll/algo/AlgProject'))
+os.add_dll_directory(os.path.abspath(r'comdll/algo/alg/output'))
 
 def exports_ok(dll_path, methods):
     try:
@@ -65,7 +65,7 @@ for f in glob.glob('comdll/algo/alg/integration/comui/*.node.json'):
         method = d.get('method')
         if nid and nid not in ('alg.point3d.voxel_downsample', 'alg.point3d.knn_search', 'alg.point3d.filter_cloud'):
             # 只审计 11 个新算子（排除已在部署清单里的）
-            if not os.path.exists(os.path.join('comdll/algo/AlgProject', os.path.basename(f))):
+            if not os.path.exists(os.path.join('comdll/algo/alg/output', os.path.basename(f))):
                 new_ops.setdefault(asm, []).append((nid, method, os.path.basename(f)))
     except Exception as ex:
         print('PARSE-FAIL', f, ex)

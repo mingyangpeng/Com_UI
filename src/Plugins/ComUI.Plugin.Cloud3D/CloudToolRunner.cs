@@ -173,12 +173,13 @@ internal sealed class CloudToolRunner : IDisposable
         return menu;
     }
 
-    /// <summary>算子库目录：comdll/algo/AlgProject（插件目录 comdll/ui/Cloud3D → 仓库根 → comdll）。</summary>
+    /// <summary>算子部署目录：alg 子仓库 output（插件目录 comdll/ui/Cloud3D → 仓库根 → comdll）。
+    /// node.json（cpp 标注生成）与 DLL/第三方 DLL 均部署于此，与顶层 CMakeLists.txt 同级。</summary>
     private static string ResolveAlgDir()
     {
         var pluginDir = AppContext.BaseDirectory;                       // …/comdll/ui/Cloud3D/
         var root = System.IO.Path.GetFullPath(System.IO.Path.Combine(pluginDir, "..", "..", ".."));
-        return System.IO.Path.Combine(root, "comdll", "algo", "AlgProject");
+        return System.IO.Path.Combine(root, "comdll", "algo", "alg", "output");
     }
 
     /// <summary>工具产出实体的通用落库（D3a 命令接线，D3c 单账本）：文档实体=零拷贝 Wrap 载荷帧 +

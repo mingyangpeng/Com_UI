@@ -6,7 +6,7 @@ using ComUI.Sdk.Native;
 namespace ComUI.Plugin.Cloud3D;
 
 /// <summary>
-/// 3D 工作台「算子工具」层：扫描 alg 算子库目录（comdll/algo/AlgProject）里 Point3DAlg 的
+/// 3D 工作台「算子工具」层：扫描 alg 部署目录（comdll/algo/alg/output）里 Point3DAlg 的
 /// native node.json，生成工具清单（名称/说明/参数声明），经 Sdk NativeAlgoInvoker 直接调用——
 /// 工作台工具与流水线算子同源（同一份 node.json + 同一份 DLL），零重复维护。
 /// 支持过滤：恰好 1 个点云输入、无图像输入（多输入对比/配准类在流水线里编排，不在工具栏）。
@@ -39,11 +39,13 @@ public sealed class CloudToolOps : IDisposable
 
     private readonly Dictionary<string, NativeAlgoInvoker> _invokers = new();   // entry → invoker（同 DLL 复用）
 
-    /// <summary>扫描算子库目录（*.node.json，runtime=native 且恰好 1 点云输入 0 图像输入）。</summary>
+    /// <summary>扫描算子部署目录（*.node.json，runtime=native 且恰好 1 点云输入 0 图像输入）。</summary>
     public static List<ToolOp> LoadFromDir(string dir, Action<string>? log = null)
     {
         var list = new List<ToolOp>();
         if (!Directory.Exists(dir)) return list;
+        // 部署目录 = alg/output：node.json（cpp 标注生成）与 DLL 同目录，assembly 相对本目录
+        var dllBase = dir;
         foreach (var f in Directory.EnumerateFiles(dir, "*.node.json", SearchOption.TopDirectoryOnly))
         {
             try
@@ -91,7 +93,7 @@ public sealed class CloudToolOps : IDisposable
                     Id = node.GetProperty("id").GetString() ?? Path.GetFileNameWithoutExtension(f),
                     Name = node.GetProperty("name").GetString() ?? Path.GetFileNameWithoutExtension(f),
                     Description = node.TryGetProperty("description", out var dsc) ? dsc.GetString() : null,
-                    DllPath = Path.Combine(Path.GetDirectoryName(f)!, dll),
+                    DllPath = Path.Combine(dllBase, dll),
                     Entry = entry,
                     Params = ps.ToArray(),
                     CloudInputs = cloudIn,

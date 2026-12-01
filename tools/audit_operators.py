@@ -41,10 +41,10 @@ def load_ids(folder):
     return ids
 
 src = load_ids('comdll/algo/alg/integration/comui')
-dep = load_ids('comdll/algo/AlgProject')
+dep = load_ids('comdll/algo/alg/output')
 
 print(f'源声明（alg/integration/comui）: {len(src)}')
-print(f'部署声明（AlgProject）: {len(dep)}')
+print(f'部署声明（alg/output）: {len(dep)}')
 
 missing = sorted(set(src) - set(dep))
 extra = sorted(set(dep) - set(src))
@@ -58,7 +58,7 @@ for e in extra:
 print('\n=== 部署侧 DLL 缺失检查 ===')
 nodll = 0
 for nid, (rel, asm, method) in sorted(dep.items()):
-    if asm and not os.path.exists(os.path.join('comdll/algo/AlgProject', asm)):
+    if asm and not os.path.exists(os.path.join('comdll/algo/alg/output', asm)):
         print('  DLL-MISSING:', nid, '需要', asm); nodll += 1
 print(f'  缺 DLL 的算子数: {nodll}' if nodll else '  全部在位')
 
@@ -90,7 +90,7 @@ print('\n=== 第五层：DLL 导出表验证（method ∈ 导出表）===')
 _handles = {}
 def _get_handle(asm):
     if asm not in _handles:
-        p = os.path.abspath(os.path.join('comdll/algo/AlgProject', asm))
+        p = os.path.abspath(os.path.join('comdll/algo/alg/output', asm))
         h = _LoadLib(p, None, _DONT_RESOLVE)
         _handles[asm] = h
     return _handles[asm]
@@ -124,7 +124,7 @@ for asm, h in sorted(_handles.items()):
     sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__))))
     from pe_exports import read_exports
     try:
-        exps = set(read_exports(os.path.join('comdll/algo/AlgProject', asm)))
+        exps = set(read_exports(os.path.join('comdll/algo/alg/output', asm)))
     except Exception as ex:
         print(f'  [解析失败] {asm}: {str(ex)[:60]}')
         continue

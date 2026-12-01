@@ -12,9 +12,9 @@ public class CloudToolOpsTests
 {
     private static string AlgDir()
     {
-        // tests/ComUI.Core.Tests/bin/Debug/net8.0 → 仓库根 → comdll/algo/AlgProject
+        // tests/ComUI.Core.Tests/bin/Debug/net8.0 → 仓库根 → comdll/algo/alg/output（部署目录）
         var root = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", ".."));
-        return Path.Combine(root, "comdll", "algo", "AlgProject");
+        return Path.Combine(root, "comdll", "algo", "alg", "output");
     }
 
     [Fact]

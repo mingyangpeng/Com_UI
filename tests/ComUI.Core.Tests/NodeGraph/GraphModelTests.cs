@@ -258,7 +258,7 @@ public class GraphModelTests
     }
 
     [Fact]
-    public void NodeJsonRegistry_ParamDescriptions_LoadedFromAlgProject()
+    public void NodeJsonRegistry_ParamDescriptions_LoadedFromAlgOutput()
     {
         // alg 算子库 41 个 node.json 全部带参数级 description（"算子属性说明"交付契约）：
         // json → JsonParam.description → AlgoParam.Description 全链路，属性面板悬浮提示/副文本消费

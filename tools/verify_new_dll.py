@@ -50,7 +50,7 @@ print('=== 新 DLL 对 22 个缺失入口点的导出验证 ===')
 ok = miss = 0
 for jf in sorted(glob.glob('comdll/algo/alg/integration/comui/*.node.json')):
     base = os.path.basename(jf)
-    deployed = os.path.exists(os.path.join('comdll/algo/AlgProject', base))
+    deployed = os.path.exists(os.path.join('comdll/algo/alg/output', base))
     d = json.loads(strip_comments(io.open(jf, encoding='utf-8-sig').read()))
     nid = d.get('node', {}).get('id')
     asm = d.get('assembly')

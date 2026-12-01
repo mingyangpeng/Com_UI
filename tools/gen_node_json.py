@@ -48,8 +48,13 @@ import sys
 from collections import Counter
 
 PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-ALG_DIR = os.path.join(PROJECT_ROOT, "comdll", "algo", "AlgProject")
-CPP_DIR = os.path.join(ALG_DIR, "integration", "comui")
+# alg 子仓库根：标注 cpp（integration/comui）与源码（src/）都在这里，是单一事实源
+ALG_ROOT = os.path.join(PROJECT_ROOT, "comdll", "algo", "alg")
+# node.json 生成/部署目录：与顶层 CMakeLists.txt 同级的 output/（编译 DLL + 第三方 DLL 也部署在此，
+# C# 宿主从这里同时读 node.json 与 DLL；已被 alg/.gitignore 忽略，不入库）
+ALG_DIR = os.path.join(ALG_ROOT, "output")
+# 标注源：子仓库 integration/comui 的 *_comui.cpp（带 @comui-node 标注，随源码提交）
+CPP_DIR = os.path.join(ALG_ROOT, "integration", "comui")
 CPP_FILES = ["Image2DAlg_comui.cpp", "Point3DAlg_comui.cpp", "BusinessAlg_comui.cpp"]
 
 BEGIN = "// @comui-node-begin"
@@ -318,14 +323,14 @@ def cmd_check(args):
         if method not in annos:
             warns.append(f"{d['file']}: node.json 存在但 cpp 无标注 (method={method})")
 
-    # 4) source.files / includes 引用存在性
+    # 4) source.files / includes 引用存在性（基准 = alg 子仓库根，与 node.json 的声明一致）
     for method, anno in sorted(annos.items()):
         src = anno["meta"].get("source") or {}
         for rel in (src.get("files") or []):
-            if not os.path.exists(os.path.join(ALG_DIR, rel.replace("/", os.sep))):
+            if not os.path.exists(os.path.join(ALG_ROOT, rel.replace("/", os.sep))):
                 errors.append(f"{anno['file']}: source.files 引用不存在: {rel}")
         for rel in (src.get("includes") or []):
-            if not os.path.exists(os.path.join(ALG_DIR, rel.replace("/", os.sep))):
+            if not os.path.exists(os.path.join(ALG_ROOT, rel.replace("/", os.sep))):
                 errors.append(f"{anno['file']}: source.includes 引用不存在: {rel}")
 
     # 5) 参数绑定宽松检查（可选）
