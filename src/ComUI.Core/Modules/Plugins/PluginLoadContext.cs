@@ -37,6 +37,10 @@ public sealed class PluginLoadContext : AssemblyLoadContext
         // Sdk / Domain / common 契约 / 框架程序集：用宿主已加载的版本
         if (simple.Equals("ComUI.Sdk", StringComparison.OrdinalIgnoreCase) ||
             simple.Equals("ComUI.Domain", StringComparison.OrdinalIgnoreCase) ||   // PM 评审通过 2026-11-22（Origin3 边界修复后；D1：ALC 共享清单 {Sdk}→{Sdk, Domain}，蓝图 §2 规则 5——集合封口，再有增补须重新报批）
+            // OpenTK.Mathematics 承载 Domain 契约类型（Bounds3.Min/Max = OpenTK Vector3）。
+            // 必须与 ComUI.Domain 共享宿主实例，否则插件 ALC 各自加载一份 Vector3 → 类型身份分裂，
+            // 读 Bounds3.Min 抛 MissingFieldException（点云预览崩溃的根因）。见 2026-12-01 排查。
+            simple.Equals("OpenTK.Mathematics", StringComparison.OrdinalIgnoreCase) ||
             _defaultNames.Contains(simple) ||
             simple.StartsWith("System") || simple.StartsWith("Microsoft") || simple.StartsWith("WindowsBase") ||
             simple.StartsWith("Avalonia") || simple.StartsWith("Dock.") ||
