@@ -57,7 +57,7 @@ def strip_comments(s):
     return ''.join(out)
 
 new_ops = {}
-for f in glob.glob('comdll/algo/alg/integration/comui/*.node.json'):
+for f in glob.glob('comdll/algo/alg/output/*.node.json'):
     try:
         d = json.loads(strip_comments(io.open(f, encoding='utf-8-sig').read()))
         nid = d.get('node', {}).get('id')

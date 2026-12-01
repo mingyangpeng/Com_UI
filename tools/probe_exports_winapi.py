@@ -83,7 +83,7 @@ for fid in fail_ids:
 # 2) 11 个未部署新算子的 method（验证 DLL 是否已支持）
 print('\n=== 11 个未部署新算子的 method（决定能否直接部署 json）===')
 cnt_ok = cnt_miss = 0
-for jf in glob.glob('comdll/algo/alg/integration/comui/*.node.json'):
+for jf in glob.glob('comdll/algo/alg/output/*.node.json'):
     base = os.path.basename(jf)
     if os.path.exists(os.path.join(ALG, base)):
         continue

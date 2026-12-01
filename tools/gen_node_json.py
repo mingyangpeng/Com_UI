@@ -136,6 +136,28 @@ def json_dumps(obj):
     return json.dumps(obj, ensure_ascii=False, indent=2)
 
 
+def load_dll_exports():
+    """从 output/*.dll 的真实 PE 导出表读算子入口集合（零依赖，不加载 DLL）。
+
+    这是"算子是否存在"的最终权威：cpp 源码里有导出函数、但 DLL 没编译进去的
+    算子不允许生成 node.json（否则 UI 出现算子卡片却找不到入口 = "不起作用"）。
+    返回 {dll文件名: set(导出符号)} 与 并集。
+    """
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    from pe_exports import read_exports
+    per_dll = {}
+    all_methods = set()
+    for dll in sorted(glob.glob(os.path.join(ALG_DIR, "*.dll"))):
+        try:
+            exps = set(read_exports(dll))
+        except Exception:
+            continue
+        name = os.path.basename(dll)
+        per_dll[name] = exps
+        all_methods |= exps
+    return per_dll, all_methods
+
+
 def default_file(node_id):
     s = node_id[4:] if node_id.startswith("alg.") else node_id
     return s.replace(".", "_") + ".node.json"
@@ -269,8 +291,41 @@ def cmd_gen(args):
     if not annos:
         print("[ERROR] 未发现任何 @comui-node 标注；请先运行 backfill 迁移。")
         return 2
-    changed, same, missing = 0, 0, []
+
+    # === 硬闸门：只生成"DLL 真实导出表"里存在的算子 ===
+    # 没有对应 DLL 导出的标注 = 幽灵算子（源码有声明但没编译进 DLL），
+    # 绝不能生成 node.json，否则 UI 显示卡片却找不到入口。
+    per_dll, dll_methods = load_dll_exports()
+    if not dll_methods:
+        print("[ERROR] output 目录未发现任何 DLL 导出；请先编译 alg（build_alg.py build）。")
+        return 2
+    valid, ghosts = {}, []
     for method, anno in sorted(annos.items()):
+        asm = assembly_of(anno["cpp"])
+        exports = per_dll.get(asm, set())
+        if method in exports:
+            valid[method] = anno
+        else:
+            ghosts.append((method, anno, asm, method in dll_methods))
+    for method, anno, asm, elsewhere in ghosts:
+        hint = "（同名导出在其它 DLL，检查 cpp 与 assembly 是否错配）" if elsewhere else "（DLL 未导出该入口）"
+        print(f"[SKIP-GHOST] {anno['file']}: {method} 不在 {asm} 导出表{hint}")
+    if ghosts and args.verbose:
+        pass
+
+    # 清理 output 里不再有效的旧 node.json（幽灵/失效声明）
+    removed = []
+    if args.write:
+        for f in glob.glob(os.path.join(ALG_DIR, "*.node.json")):
+            j = json.loads(open(f, "rb").read().decode("utf-8-sig"))
+            if j.get("method", "") not in dll_methods:
+                os.remove(f)
+                removed.append(os.path.basename(f))
+        for r in removed:
+            print(f"[REMOVE ] 幽灵声明 {r}（DLL 无此导出）")
+
+    changed, same = 0, 0
+    for method, anno in sorted(valid.items()):
         target = os.path.join(ALG_DIR, anno["file"])
         new_text = json_dumps(build_descriptor(anno, method)) + "\n"
         if os.path.exists(target):
@@ -286,9 +341,9 @@ def cmd_gen(args):
             print(f"[NEW ] {anno['file']}  <- {method}")
         if args.write:
             open(target, "wb").write(new_text.encode("utf-8"))
-    print(f"生成: 一致 {same}, 变更/新增 {changed}, 标注总数 {len(annos)}"
+    print(f"生成: 有效 {len(valid)}, 一致 {same}, 变更/新增 {changed}, 幽灵跳过 {len(ghosts)}, 移除 {len(removed)}"
           + ("  (已写入)" if args.write else "  (dry-run，加 --write 落盘)"))
-    return 0
+    return 0 if not ghosts else 0
 
 
 def cmd_check(args):
@@ -322,6 +377,19 @@ def cmd_check(args):
     for method, d in disk.items():
         if method not in annos:
             warns.append(f"{d['file']}: node.json 存在但 cpp 无标注 (method={method})")
+
+    # 3b) 硬闸门：磁盘 node.json 的 method 必须真实存在于 DLL 导出表
+    #     （算子"不起作用"的头号原因：声明了但 DLL 无入口）
+    per_dll, dll_methods = load_dll_exports()
+    if dll_methods:
+        for method, d in disk.items():
+            asm = d["json"].get("assembly", "")
+            exports = per_dll.get(asm, set())
+            if method not in exports:
+                where = "其它 DLL" if method in dll_methods else "任何 DLL 都没有"
+                errors.append(f"{d['file']}: 幽灵声明——method={method} 不在 {asm} 导出表（{where}）")
+    else:
+        warns.append("output 无 DLL 导出，跳过导出表核对（先编译 alg）")
 
     # 4) source.files / includes 引用存在性（基准 = alg 子仓库根，与 node.json 的声明一致）
     for method, anno in sorted(annos.items()):

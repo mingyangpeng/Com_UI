@@ -35,15 +35,25 @@ def load_ids(folder):
             node = d.get('node', d)
             nid = node.get('id')
             if nid:
-                ids[nid] = (os.path.relpath(f, folder), node.get('assembly'), node.get('method'))
+                # assembly/method 在 node.json 顶层（不在 node 子对象里）
+                ids[nid] = (os.path.relpath(f, folder), d.get('assembly'), d.get('method'))
         except Exception as ex:
             print('PARSE-FAIL', f, ex)
     return ids
 
-src = load_ids('comdll/algo/alg/integration/comui')
+# 源声明 = alg 真实 cpp 代码里的 @comui-node 标注（唯一权威，绝不读子仓库自带 json）
+import sys
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from gen_node_json import load_all_annotations, assembly_of
+_annos, _ = load_all_annotations()
+src = {}
+for _method, _anno in _annos.items():
+    _nid = (_anno['meta'].get('node') or {}).get('id', '')
+    if _nid:
+        src[_nid] = (_anno['cpp'], assembly_of(_anno['cpp']), _method)
 dep = load_ids('comdll/algo/alg/output')
 
-print(f'源声明（alg/integration/comui）: {len(src)}')
+print(f'源声明（alg cpp 真实标注）: {len(src)}')
 print(f'部署声明（alg/output）: {len(dep)}')
 
 missing = sorted(set(src) - set(dep))
