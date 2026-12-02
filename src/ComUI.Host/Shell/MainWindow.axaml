@@ -15,10 +15,10 @@
     <Grid RowDefinitions="Auto,*,Auto">
         <!-- 菜单栏（内联背景：FluentTheme 的 MenuItem 模板不吃 /template/ Border#root 选择器） -->
         <Menu Background="{DynamicResource Panel}" Foreground="{DynamicResource Text}">
-            <MenuItem Header="文件">
+            <MenuItem Header="_文件">
                 <MenuItem Header="重新加载插件" InputGesture="F5" Click="ReloadPlugins_Click"/>
                 <MenuItem Header="打开插件目录" Click="OpenPluginDir_Click"/>
-                <MenuItem Header="设置" Click="OpenSettings_Click"/>
+                <MenuItem Header="设置" InputGesture="Ctrl+," Click="OpenSettings_Click"/>
                 <Separator/>
                 <MenuItem Header="退出" Click="Exit_Click"/>
             </MenuItem>

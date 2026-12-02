@@ -47,7 +47,6 @@ public partial class MainWindow : Window
     private readonly PropertiesView _propsView = new();
     private PluginListSidebar _pluginList = null!;
     private AlgoSidebar _algoList = null!;
-    private SettingsView _settings = null!;
 
     private readonly Dictionary<string, Control> _panelViews = new();   // 面板视图缓存
     private readonly StackPanel _activityBar;
@@ -101,7 +100,6 @@ public partial class MainWindow : Window
 
         _pluginList = new PluginListSidebar((_, panel) => ShowPanel(panel));
         _algoList = new AlgoSidebar(_bus);
-        _settings = new SettingsView();
         _algoList.LogMessage = m => _log.Info(m);   // 侧边栏文件操作（复制/粘贴）日志
 
         _propsView.CollapseRequested += () => SetPropsCollapsed(true);
@@ -235,7 +233,6 @@ public partial class MainWindow : Window
     private void BuildActivityBar()
     {
         // 重载后旧条目引用全失效，但按 Title 找回同名新条目即可恢复用户当前所在页
-        // （设置在 _settings 单例里，不随插件重载重建，切走再切回不应丢）。
         var activeTitle = _activeSidebar?.Title;
         _activeSidebar = null;
 
@@ -265,7 +262,6 @@ public partial class MainWindow : Window
             }
         }
 
-        _activityEntries.Add(new ActivityEntry("⚙", "设置", () => _settings, null));
         _activityEntries.Add(new ActivityEntry("🎛", "属性", null, () => SetPropsCollapsed(!_propsCollapsed)));
         _activityEntries.Add(new ActivityEntry("🧾", "日志", null, () => SetLogCollapsed(!_logCollapsed)));
 
@@ -472,11 +468,17 @@ public partial class MainWindow : Window
 
     // ==================== 菜单 ====================
 
-    /// <summary>视图菜单「设置」：与活动栏 ⚙ 同语义——切到设置侧边栏（已激活则收起）。</summary>
+    /// <summary>文件菜单「设置」：弹出独立设置窗口（不占侧边栏）；重复点击则激活已有窗口。</summary>
     private void OpenSettings_Click(object? sender, RoutedEventArgs e)
     {
-        var entry = _activityEntries.FirstOrDefault(a => a.Title == "设置");
-        if (entry is not null) OnActivityClick(entry);
+        var existing = this.OwnedWindows.OfType<SettingsWindow>().FirstOrDefault();
+        if (existing is not null)
+        {
+            existing.Activate();
+            return;
+        }
+        var win = new SettingsWindow();
+        win.Show(this);
     }
 
     private void TogglePanelMenu_Click(object? sender, RoutedEventArgs e) => SetSidebarCollapsed(!_sidebarCollapsed);
