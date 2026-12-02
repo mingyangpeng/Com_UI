@@ -407,6 +407,7 @@ public sealed class NodeEditorView : UserControl, IDisposable, IPanelParamsProvi
     private const string IconFit = "⊡";        // 视野内（全部节点落入视口）
 
     private Button? _autoBtn;
+    private readonly List<Button> _toolIconButtons = new();  // 工具栏图标按钮（样式刷新用）
     private Window? _fullscreenWindow;         // 当前由本视图切入全屏的窗口
     private WindowState _fullscreenPrevState = WindowState.Normal;   // 进入全屏前的窗口状态
     private EventHandler<KeyEventArgs>? _fullscreenKeyHandler;   // Esc 退出全屏的窗口级监听
@@ -500,7 +501,7 @@ public sealed class NodeEditorView : UserControl, IDisposable, IPanelParamsProvi
     /// macOS 工具栏纯图标按钮：固定小方块 + 统一图标尺寸，完整名称放 ToolTip。
     /// 图标用 Viewbox 归一化到 15×15，避免 emoji 在不同字体下大小不一。
     /// </summary>
-    private static Button ToolIcon(string icon, string tip)
+    private Button ToolIcon(string icon, string tip)
     {
         var b = new Button
         {
@@ -520,7 +521,28 @@ public sealed class NodeEditorView : UserControl, IDisposable, IPanelParamsProvi
         };
         b.Classes.Add("ghost");
         ToolTip.SetTip(b, tip);
+        _toolIconButtons.Add(b);
+        ApplyToolbarIconSize(b);
         return b;
+    }
+
+    /// <summary>工具栏图标尺寸跟随样式项：字号 13 = 原尺寸，按比例缩放按钮与 Viewbox。</summary>
+    private void ApplyToolbarIconSize(Button? only = null)
+    {
+        var size = UiStyleService.Current.FontSize(UiStyleCatalog.NodeToolbarIcon, 13);
+        var scale = size / 13.0;
+        void ApplyOne(Button b)
+        {
+            b.Width = Math.Max(18, 30 * scale);
+            b.Height = Math.Max(16, 26 * scale);
+            if (b.Content is Viewbox vb)
+            {
+                vb.Width = vb.Height = Math.Max(10, 15 * scale);
+                if (vb.Child is TextBlock tb) tb.FontSize = size;
+            }
+        }
+        if (only is not null) ApplyOne(only);
+        else foreach (var b in _toolIconButtons) ApplyOne(b);
     }
 
     /// <summary>更新自动运行按钮：开=亮色前景，关=灰色前景；ToolTip 显示状态。</summary>
@@ -1034,6 +1056,7 @@ public sealed class NodeEditorView : UserControl, IDisposable, IPanelParamsProvi
                 t.Block.FontSize = UiStyleService.Current.FontSize(UiStyleCatalog.NodePort, t.DefaultSize);
                 t.Block.Foreground = UiStyleService.Current.Foreground(UiStyleCatalog.NodePort, t.DefaultForeground);
             }
+        ApplyToolbarIconSize();
     }
 
     private void BuildCard(NodeInstance node, NodeDef def)

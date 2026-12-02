@@ -57,6 +57,7 @@ public static class UiStyleCatalog
     public const string PropertiesBody  = "Properties.Body";
     public const string NodeTitle      = "Node.Title";
     public const string NodePort       = "Node.Port";
+    public const string NodeToolbarIcon = "Node.ToolbarIcon";
     public const string ShellMenu      = "Shell.Menu";
     public const string ShellStatus    = "Shell.Status";
     public const string ShellSidebar   = "Shell.Sidebar";
@@ -88,6 +89,7 @@ public static class UiStyleCatalog
         {
             new UiStyleItem(NodeTitle, "节点标题", 12, "流水线节点标题栏"),
             new UiStyleItem(NodePort,  "端口/标签", 11, "节点端口名与小标签"),
+            new UiStyleItem(NodeToolbarIcon, "工具栏图标", 13, "算法流水线工具栏图标（字号即图标尺寸）"),
         }),
         new UiStyleGroup("外壳", "🖥", new[]
         {
