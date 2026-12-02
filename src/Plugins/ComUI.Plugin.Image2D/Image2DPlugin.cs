@@ -8,7 +8,7 @@ namespace ComUI.Plugin.Image2D;
 /// M2 里程碑插件：OpenGL 静态大图查看器（Image2D）。
 /// 订阅总线约定主题 image/stitched 显示算法发布图像；内置 100MP 测试图生成验证大图链路。
 /// </summary>
-[Plugin("ui.image2d", "2D 图像", "0.1.0",
+[Plugin("ui.image2d", "2D 工作台", "0.1.0",
     "OpenGL 静态大图查看器：GPU 缩放平移、mipmap 抗摩尔纹、放大像素检视、光标取色；订阅 image/stitched 总线主题")]
 public sealed class Image2DPlugin : IPlugin
 {
@@ -27,7 +27,7 @@ public sealed class Image2DPlugin : IPlugin
         new PanelDescriptor
         {
             Id = "ui.image2d.view",
-            Title = "2D 图像",
+            Title = "2D工作台",
             Role = PanelRole.Document,
             AutoOpen = true,
             Icon = "🖼",

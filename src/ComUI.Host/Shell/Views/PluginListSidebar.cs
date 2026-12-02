@@ -145,6 +145,17 @@ public sealed class PluginListSidebar : UserControl
             return;
         }
 
+        // 2D / 3D 查看器在插件列表里合并为「工作台」一组，行名分别为 2D工作台 / 3D工作台
+        bool workbenchHeaderShown = false;
+        void AddHeader(string text) => _root.Children.Add(new TextBlock
+        {
+            Text = text,
+            FontSize = 11.5,
+            Foreground = ThemeService.Current.AdaptiveBrush(Color.FromRgb(0x8A, 0x8A, 0x92)),
+            Margin = new Thickness(6, 10, 0, 4),
+        });
+        static bool IsWorkbench(string id) => id is "ui.image2d" or "ui.cloud3d";
+
         // 拖拽排序的栏目顺序优先（未知插件按注册顺序排在其后；OrderBy 稳定）
         foreach (var plugin in plugins.OrderBy(p => { var i = _order.IndexOf(p.Meta.Id); return i < 0 ? int.MaxValue : i; }))
         {
@@ -153,13 +164,11 @@ public sealed class PluginListSidebar : UserControl
             var docPanels = plugin.Panels.Where(pn => pn.Role == PanelRole.Document).ToList();
             if (docPanels.Count == 0) continue;
 
-            _root.Children.Add(new TextBlock
+            if (IsWorkbench(plugin.Meta.Id))
             {
-                Text = $"{plugin.Name}  v{plugin.Version}",
-                FontSize = 11.5,
-                Foreground = ThemeService.Current.AdaptiveBrush(Color.FromRgb(0x8A, 0x8A, 0x92)),
-                Margin = new Thickness(6, 10, 0, 4),
-            });
+                if (!workbenchHeaderShown) { AddHeader("工作台"); workbenchHeaderShown = true; }
+            }
+            else AddHeader($"{plugin.Name}  v{plugin.Version}");
 
             foreach (var panel in docPanels)
             {

@@ -8,7 +8,7 @@ namespace ComUI.Plugin.Cloud3D;
 /// 3D 点云插件：查看器（Document）+ 点云树（Tool 侧边栏）。
 /// 订阅总线约定主题 cloud/merged；按 Id 多实体管理（M5 设备树一期）。
 /// </summary>
-[Plugin("ui.cloud3d", "3D 点云", "0.2.0",
+[Plugin("ui.cloud3d", "3D 工作台", "0.2.0",
     "OpenGL 点云查看器：多实体点云（按 Id 管理）、轨道相机（左键旋转/滚轮缩放/右键平移）、Ctrl+拾取/框选联动、" +
     "分块渐进上传、交互抽稀、视角预设、XYZ 指示器；附数据树侧边栏（2D 图像/3D 点云，显隐/删除/详情）")]
 public sealed class Cloud3DPlugin : IPlugin
@@ -56,7 +56,7 @@ public sealed class Cloud3DPlugin : IPlugin
         new PanelDescriptor
         {
             Id = "ui.cloud3d.view",
-            Title = "3D 点云",
+            Title = "3D工作台",
             Role = PanelRole.Document,
             AutoOpen = true,
             Icon = "☁",

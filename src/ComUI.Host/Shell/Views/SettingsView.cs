@@ -26,11 +26,14 @@ public sealed class SettingsView : UserControl, IDisposable
     private TextBlock _scaleText = null!;
     private Slider _scaleSlider = null!;
     private readonly WrapPanel _presetWrap = new() { Orientation = Orientation.Horizontal };
-    private readonly StackPanel _categoryTabs = new() { Orientation = Orientation.Horizontal };
+    private readonly WrapPanel _categoryTabs = new() { Orientation = Orientation.Horizontal };
     private readonly StackPanel _styleTable = new() { Spacing = 4 };
     private readonly TextBox _presetNameBox = new() { Watermark = "模板名称", Width = 116, FontSize = 11, Height = 26, Padding = new Thickness(6, 2) };
     private readonly List<Action> _styleRefreshers = new();
     private string _activeCategory = UiStyleCatalog.Groups[0].Module;
+    private bool _configExpanded;
+    private StackPanel _configBody = null!;
+    private TextBlock _configArrow = null!;
 
     private static readonly (string Name, string Hex)[] Presets =
     {
@@ -214,8 +217,7 @@ public sealed class SettingsView : UserControl, IDisposable
         _root.Children.Add(scaleRow);
         UpdateScaleVisual();
 
-        // 分类 Tabs（横向，点击切换右侧表格）
-        _categoryTabs.Spacing = 6;
+        // 分类 Tabs（横向自动换行，点击切换右侧表格）
         _categoryTabs.Margin = new Thickness(0, 2, 0, 6);
         foreach (var group in UiStyleCatalog.Groups)
             _categoryTabs.Children.Add(CategoryTab(group.Module, group.Icon));
@@ -244,6 +246,7 @@ public sealed class SettingsView : UserControl, IDisposable
         var border = new Border
         {
             Child = tb, Padding = new Thickness(10, 5), CornerRadius = new CornerRadius(6),
+            Margin = new Thickness(0, 0, 6, 6),
             Background = ThemeService.Current.Brush(ThemePalette.PanelAlt),
             BorderBrush = ThemeService.Current.Brush(ThemePalette.Border), BorderThickness = new Thickness(1),
             Cursor = new Cursor(StandardCursorType.Hand), Tag = module,
@@ -390,27 +393,133 @@ public sealed class SettingsView : UserControl, IDisposable
         hex.LostFocus += (_, _) => ApplyHex();
         hex.KeyDown += (_, e) => { if (e.Key == Key.Enter) ApplyHex(); };
 
-        var presetsPanel = new WrapPanel { Width = 156, ItemWidth = 36, ItemHeight = 28 };
-        foreach (var (name, color) in Presets)
+        var popup = BuildColorPalettePopup(Apply, () => UiStyleService.Current.Get(item.Key, target), themeDefault);
+        grid.Children.Add(popup);
+        swatch.PointerPressed += (_, e) =>
         {
-            var b = new Button { Content = name, FontSize = 9, Width = 34, Height = 26, Padding = new Thickness(2), Tag = color };
-            if (color.Length > 0 && Avalonia.Media.Color.TryParse(color, out var c)) b.Background = new SolidColorBrush(c);
-            b.Click += (_, _) => Apply((string?)b.Tag);
-            presetsPanel.Children.Add(b);
+            if (e.GetCurrentPoint(this).Properties.IsLeftButtonPressed)
+                popup.IsOpen = !popup.IsOpen;
+        };
+        return (grid, Refresh);
+    }
+
+    // 取色面板：常用色 + 大色板（约 80 色）+ HEX 手动输入
+    private Popup BuildColorPalettePopup(Action<string?> apply, Func<string?> current, IBrush themeDefault)
+    {
+        var panel = new StackPanel { Width = 282 };
+        var input = new TextBox
+        {
+            Text = current() ?? "", Watermark = "#RRGGBB 或 #AARRGGBB",
+            FontSize = 11, Height = 26, Padding = new Thickness(5, 3),
+        };
+        var preview = new Border
+        {
+            Width = 22, Height = 22, CornerRadius = new CornerRadius(3),
+            BorderBrush = ThemeService.Current.Brush(ThemePalette.Border), BorderThickness = new Thickness(1),
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+        var applyBtn = new Button { Content = "应用", Classes = { "ghost" }, FontSize = 10, Height = 26, Padding = new Thickness(8, 2) };
+        var inputRow = new Grid { ColumnDefinitions = new ColumnDefinitions("22,*,Auto"), Margin = new Thickness(2, 2, 2, 4) };
+        inputRow.Children.Add(preview);
+        inputRow.Children.Add(input);
+        inputRow.Children.Add(applyBtn);
+        Grid.SetColumn(input, 1);
+        Grid.SetColumn(applyBtn, 2);
+        panel.Children.Add(inputRow);
+
+        void UpdatePreview()
+        {
+            var raw = input.Text?.Trim() ?? "";
+            preview.Background = raw.Length > 0 && Avalonia.Media.Color.TryParse(raw.StartsWith('#') ? raw : "#" + raw, out var c)
+                ? new SolidColorBrush(c) : themeDefault;
         }
-        var popup = new Popup
+        void ApplyInput()
+        {
+            var raw = input.Text?.Trim() ?? "";
+            if (raw.Length > 0 && !Avalonia.Media.Color.TryParse(raw.StartsWith('#') ? raw : "#" + raw, out _))
+            {
+                input.Text = ""; raw = "";
+            }
+            input.Text = raw;
+            UpdatePreview();
+            apply(raw);
+        }
+        input.TextChanged += (_, _) => UpdatePreview();
+        input.KeyDown += (_, e) => { if (e.Key == Key.Enter) ApplyInput(); };
+        applyBtn.Click += (_, _) => ApplyInput();
+        UpdatePreview();
+
+        var grid = new WrapPanel { ItemWidth = 20, ItemHeight = 20 };
+        void AddSwatch(string hex, string tip)
+        {
+            var b = new Border
+            {
+                Width = 18, Height = 18, CornerRadius = new CornerRadius(3), Margin = new Thickness(1),
+                BorderBrush = ThemeService.Current.Brush(ThemePalette.Border), BorderThickness = new Thickness(1),
+                Cursor = new Cursor(StandardCursorType.Hand), Tag = hex,
+            };
+            if (Avalonia.Media.Color.TryParse(hex, out var c)) b.Background = new SolidColorBrush(c);
+            ToolTip.SetTip(b, tip);
+            b.PointerPressed += (_, e) =>
+            {
+                if (!e.GetCurrentPoint(this).Properties.IsLeftButtonPressed) return;
+                input.Text = hex;
+                UpdatePreview();
+                apply(hex);
+            };
+            grid.Children.Add(b);
+        }
+        AddSwatch("", "恢复默认（跟随主题）");
+        foreach (var (_, color) in Presets)
+            if (color.Length > 0) AddSwatch(color, color);
+        foreach (var color in PaletteColors()) AddSwatch(color, color);
+        panel.Children.Add(new TextBlock { Text = "色板", FontSize = 9, Foreground = ThemeService.Current.Brush(ThemePalette.TextHint), Margin = new Thickness(2, 2) });
+        panel.Children.Add(grid);
+
+        return new Popup
         {
             Placement = PlacementMode.Bottom,
             Child = new Border
             {
-                Child = presetsPanel, Background = ThemeService.Current.Brush(ThemePalette.PanelDeep),
+                Child = panel, Background = ThemeService.Current.Brush(ThemePalette.PanelDeep),
                 BorderBrush = ThemeService.Current.Brush(ThemePalette.Border), BorderThickness = new Thickness(1),
-                CornerRadius = new CornerRadius(6), Padding = new Thickness(4),
+                CornerRadius = new CornerRadius(6), Padding = new Thickness(6),
             },
         };
-        grid.Children.Add(popup);
-        swatch.PointerPressed += (_, _) => popup.IsOpen = !popup.IsOpen;
-        return (grid, Refresh);
+    }
+
+    private static List<string> PaletteColors()
+    {
+        var colors = new List<string>
+        {
+            "#FFFFFF", "#F5F5F5", "#E0E0E0", "#BDBDBD", "#9E9E9E", "#757575", "#424242", "#212121", "#000000",
+        };
+        int[] hues = { 0, 30, 60, 90, 120, 150, 180, 210, 240, 270, 300, 330 };
+        (int s, int l)[] tones = { (35, 92), (65, 80), (85, 65), (90, 50), (85, 35) };
+        foreach (var h in hues)
+            foreach (var (s, l) in tones)
+                colors.Add(HslToHex(h, s, l));
+        return colors;
+    }
+
+    private static string HslToHex(int h, int s, int l)
+    {
+        double ss = s / 100.0, ll = l / 100.0;
+        double c = (1 - Math.Abs(2 * ll - 1)) * ss;
+        double x = c * (1 - Math.Abs((h / 60.0) % 2 - 1));
+        double m = ll - c / 2;
+        double r = 0, g = 0, b = 0;
+        switch ((h / 60) % 6)
+        {
+            case 0: r = c; g = x; break;
+            case 1: r = x; g = c; break;
+            case 2: g = c; b = x; break;
+            case 3: g = x; b = c; break;
+            case 4: r = x; b = c; break;
+            default: r = c; b = x; break;
+        }
+        int R = (int)Math.Round((r + m) * 255), G = (int)Math.Round((g + m) * 255), B = (int)Math.Round((b + m) * 255);
+        return $"#{R:X2}{G:X2}{B:X2}";
     }
 
     private void UpdateScaleVisual() => _scaleText.Text = $"全局字号 {UiStyleService.Current.Scale:0.0}×";
@@ -488,31 +597,86 @@ public sealed class SettingsView : UserControl, IDisposable
         };
     }
 
-    // ——— 配置 ———
+    // ——— 配置（默认折叠）———
     private void BuildConfigSection()
     {
-        _root.Children.Add(SectionTitle("配置", "config/ 目录下的配置文件"));
-        var grid = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto"), Margin = new Thickness(0, 4, 0, 0) };
-        int row = 0;
+        var headText = new StackPanel { Spacing = 1 };
+        headText.Children.Add(new TextBlock { Text = "配置", FontSize = 13, FontWeight = FontWeight.SemiBold, Foreground = ThemeService.Current.Brush(ThemePalette.Text) });
+        headText.Children.Add(new TextBlock { Text = "config/ 目录下的配置文件（展开后点击条目可直接打开）", FontSize = 9.5, Foreground = ThemeService.Current.Brush(ThemePalette.TextHint) });
+        _configArrow = new TextBlock { Text = "▸", FontSize = 12, Foreground = ThemeService.Current.Brush(ThemePalette.TextHint), VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(8, 0, 2, 0) };
+        var headGrid = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto") };
+        headGrid.Children.Add(headText);
+        headGrid.Children.Add(_configArrow);
+        Grid.SetColumn(_configArrow, 1);
+        var header = new Border
+        {
+            Child = headGrid,
+            BorderBrush = ThemeService.Current.Brush(ThemePalette.Border),
+            BorderThickness = new Thickness(0, 0, 0, 1),
+            Padding = new Thickness(2, 4, 2, 6),
+            Margin = new Thickness(0, 12, 0, 4),
+            Cursor = new Cursor(StandardCursorType.Hand),
+        };
+        header.PointerEntered += (_, _) => header.Background = ThemeService.Current.Brush(ThemePalette.PanelAlt);
+        header.PointerExited += (_, _) => header.Background = Brushes.Transparent;
+        header.PointerPressed += (_, e) =>
+        {
+            if (e.GetCurrentPoint(this).Properties.IsLeftButtonPressed)
+            {
+                _configExpanded = !_configExpanded;
+                _configBody.IsVisible = _configExpanded;
+                _configArrow.Text = _configExpanded ? "▾" : "▸";
+            }
+        };
+        _root.Children.Add(header);
+
+        _configBody = new StackPanel { Spacing = 2, IsVisible = false };
         foreach (var (file, desc) in ConfigEntries())
         {
-            grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
             var name = new TextBlock { Text = file, FontSize = 10.5, Foreground = ThemeService.Current.Brush(ThemePalette.Text), Margin = new Thickness(2, 2, 0, 0) };
             var detail = new TextBlock { Text = desc, FontSize = 9.5, Foreground = ThemeService.Current.Brush(ThemePalette.TextHint), TextWrapping = TextWrapping.Wrap, Margin = new Thickness(2, 0, 4, 2) };
             var cell = new StackPanel { Children = { name, detail } };
-            grid.Children.Add(cell);
-            grid.Children.Add(new TextBlock { Text = "▸", FontSize = 11, Foreground = ThemeService.Current.Brush(ThemePalette.TextHint), VerticalAlignment = VerticalAlignment.Center });
-            Grid.SetRow(cell, row);
-            var arrow = grid.Children[grid.Children.Count - 1];
-            Grid.SetRow(arrow, row);
+            var arrow = new TextBlock { Text = "▸", FontSize = 11, Foreground = ThemeService.Current.Brush(ThemePalette.TextHint), VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(8, 0, 2, 0) };
+            var inner = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto") };
+            inner.Children.Add(cell);
+            inner.Children.Add(arrow);
             Grid.SetColumn(arrow, 1);
-            row++;
+
+            var row = new Border
+            {
+                Child = inner,
+                Padding = new Thickness(4, 3),
+                CornerRadius = new CornerRadius(4),
+                Cursor = new Cursor(StandardCursorType.Hand),
+                Tag = file,
+            };
+            row.PointerEntered += (_, _) => row.Background = ThemeService.Current.Brush(ThemePalette.PanelAlt);
+            row.PointerExited += (_, _) => row.Background = Brushes.Transparent;
+            row.PointerPressed += (_, e) =>
+            {
+                if (e.GetCurrentPoint(this).Properties.IsLeftButtonPressed)
+                    OpenConfigEntry(file);
+            };
+            ToolTip.SetTip(row, $"打开 {file}");
+            _configBody.Children.Add(row);
         }
-        _root.Children.Add(grid);
 
         var openDir = new Button { Content = "打开配置目录", Classes = { "ghost" }, FontSize = 11, HorizontalAlignment = HorizontalAlignment.Stretch, Margin = new Thickness(0, 8, 0, 0) };
         openDir.Click += (_, _) => OpenConfigDir();
-        _root.Children.Add(openDir);
+        _configBody.Children.Add(openDir);
+        _root.Children.Add(_configBody);
+    }
+
+    private static void OpenConfigEntry(string entry)
+    {
+        try
+        {
+            var dir = AppPaths.ConfigDir;
+            var full = Path.Combine(dir, entry.TrimEnd('/', '\\'));
+            var target = File.Exists(full) || Directory.Exists(full) ? full : dir;
+            System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo { FileName = target, UseShellExecute = true });
+        }
+        catch { }
     }
 
     private static (string, string)[] ConfigEntries() => new[]

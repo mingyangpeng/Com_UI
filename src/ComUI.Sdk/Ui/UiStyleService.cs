@@ -60,6 +60,10 @@ public static class UiStyleCatalog
     public const string ShellMenu      = "Shell.Menu";
     public const string ShellStatus    = "Shell.Status";
     public const string ShellSidebar   = "Shell.Sidebar";
+    public const string BusTitle       = "Bus.Title";
+    public const string BusHeader      = "Bus.Header";
+    public const string BusRow         = "Bus.Row";
+    public const string BusDetail      = "Bus.Detail";
 
     public static readonly IReadOnlyList<UiStyleGroup> Groups = new[]
     {
@@ -90,6 +94,13 @@ public static class UiStyleCatalog
             new UiStyleItem(ShellMenu,    "菜单文字", 12, "顶部 文件/视图/帮助"),
             new UiStyleItem(ShellStatus,  "状态栏", 12, "底部状态与插件计数"),
             new UiStyleItem(ShellSidebar, "侧栏条目", 12.5, "左侧面板列表条目"),
+        }),
+        new UiStyleGroup("总线监视", "📡", new[]
+        {
+            new UiStyleItem(BusTitle,  "面板标题", 13, "📡 总线监视"),
+            new UiStyleItem(BusHeader, "表头", 12, "主题 / 最新帧类型 / 帧数 / 频率 / 最后发布"),
+            new UiStyleItem(BusRow,    "主题行", 12, "主题名与统计（等宽字体）"),
+            new UiStyleItem(BusDetail, "详情/历史", 11.5, "选中主题的字段与发布历史"),
         }),
     };
 

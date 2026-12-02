@@ -22,6 +22,13 @@ public sealed class BusMonitorView : UserControl, IDisposable
     private static readonly Brush Hint = ThemeService.Current.AdaptiveBrush(Color.FromRgb(0x77, 0x77, 0x7C));
     private static readonly Brush SelBg = ThemeService.Current.AdaptiveBrush(Color.FromRgb(0x2F, 0x2F, 0x33));
     private static readonly Brush Accent = ThemeService.Current.AdaptiveBrush(Color.FromRgb(0x4F, 0xC3, 0xF7));
+    private static readonly Brush TextFg = ThemeService.Current.Brush(ThemePalette.Text);
+
+    private static void ApplyStyle(TextBlock tb, string key, double fallback, IBrush defaultFg)
+    {
+        tb.FontSize = UiStyleService.Current.FontSize(key, fallback);
+        tb.Foreground = UiStyleService.Current.Foreground(key, defaultFg);
+    }
 
     private sealed class Frame
     {
@@ -48,9 +55,12 @@ public sealed class BusMonitorView : UserControl, IDisposable
         // 工具条
         var title = new TextBlock
         {
-            Text = "📡 总线监视", FontWeight = FontWeight.SemiBold, FontSize = 13,
+            Text = "📡 总线监视", FontWeight = FontWeight.SemiBold,
             VerticalAlignment = VerticalAlignment.Center,
         };
+        ApplyStyle(title, UiStyleCatalog.BusTitle, 13, TextFg);
+        ApplyStyle(_detailTitle, UiStyleCatalog.BusTitle, 12.5, TextFg);
+        UiStyleService.Current.StyleChanged += OnStyleChanged;
         var clearBtn = new Button { Content = "清空历史", Classes = { "ghost" }, FontSize = 11 };
         clearBtn.Click += (_, _) => { lock (_gate) _history.Clear(); Refresh(); RefreshDetail(); };
         var toolbar = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto"), Margin = new Thickness(12, 8, 12, 4) };
@@ -135,11 +145,13 @@ public sealed class BusMonitorView : UserControl, IDisposable
         var topics = _bus.GetTopics().OrderBy(t => t.Topic).ToList();
         if (topics.Count == 0)
         {
-            _rows.Children.Add(new TextBlock
+            var empty = new TextBlock
             {
                 Text = "（总线无数据 —— 运行一个算法后这里会显示主题）",
-                Foreground = Hint, FontSize = 12, Margin = new Thickness(12, 4),
-            });
+                Margin = new Thickness(12, 4),
+            };
+            ApplyStyle(empty, UiStyleCatalog.BusRow, 12, Hint);
+            _rows.Children.Add(empty);
             return;
         }
         foreach (var t in topics)
@@ -179,7 +191,9 @@ public sealed class BusMonitorView : UserControl, IDisposable
         if (_selected is not { } topic)
         {
             _detailTitle.Text = "点击上方主题行，查看详细追踪";
-            _detail.Children.Add(new TextBlock { Text = "（选中后显示：最新帧内容逐字段 + 发布历史）", Foreground = Hint, FontSize = 12 });
+            var hint = new TextBlock { Text = "（选中后显示：最新帧内容逐字段 + 发布历史）" };
+            ApplyStyle(hint, UiStyleCatalog.BusDetail, 12, Hint);
+            _detail.Children.Add(hint);
             return;
         }
         _detailTitle.Text = topic;
@@ -189,50 +203,64 @@ public sealed class BusMonitorView : UserControl, IDisposable
         lock (_gate) hist = _history.TryGetValue(topic, out var h) ? h.ToList() : new List<Frame>();
 
         // 概览
-        _detail.Children.Add(new TextBlock
+        var overview = new TextBlock
         {
             Text = $"类型 {info?.LatestType ?? "-"} · 总帧数 {info?.FrameCount ?? 0} · 打开后捕获 {hist.Count} 帧" +
                    (info?.LastPublish is { } lp ? $" · 最后发布 {lp:HH:mm:ss}" : ""),
-            Foreground = Dim, FontSize = 11.5, TextWrapping = TextWrapping.Wrap,
-        });
+            TextWrapping = TextWrapping.Wrap,
+        };
+        ApplyStyle(overview, UiStyleCatalog.BusDetail, 11.5, Dim);
+        _detail.Children.Add(overview);
 
         // 最新帧内容（逐字段）
-        _detail.Children.Add(new TextBlock
-        {
-            Text = "最新帧内容", FontWeight = FontWeight.SemiBold, FontSize = 12, Margin = new Thickness(0, 8, 0, 2),
-        });
+        var propsTitle = new TextBlock { Text = "最新帧内容", FontWeight = FontWeight.SemiBold, Margin = new Thickness(0, 8, 0, 2) };
+        ApplyStyle(propsTitle, UiStyleCatalog.BusDetail, 12, TextFg);
+        _detail.Children.Add(propsTitle);
         if (_bus.TryGetLatestRaw(topic, out var latest))
         {
             foreach (var line in DumpProps(latest))
-                _detail.Children.Add(new TextBlock
+            {
+                var tb = new TextBlock
                 {
-                    Text = line, FontSize = 11.5, FontFamily = new FontFamily("Consolas, Menlo, monospace"),
-                    Foreground = Brushes.White, TextWrapping = TextWrapping.Wrap,
-                });
+                    Text = line, FontFamily = new FontFamily("Consolas, Menlo, monospace"),
+                    TextWrapping = TextWrapping.Wrap,
+                };
+                ApplyStyle(tb, UiStyleCatalog.BusDetail, 11.5, TextFg);
+                _detail.Children.Add(tb);
+            }
         }
         else
         {
-            _detail.Children.Add(new TextBlock { Text = "（无保留帧）", Foreground = Hint, FontSize = 11.5 });
+            var none = new TextBlock { Text = "（无保留帧）" };
+            ApplyStyle(none, UiStyleCatalog.BusDetail, 11.5, Hint);
+            _detail.Children.Add(none);
         }
 
         // 发布历史（最近在前）
-        _detail.Children.Add(new TextBlock
+        var histTitle = new TextBlock
         {
-            Text = $"发布历史（最近 {Math.Min(hist.Count, 50)} 条）", FontWeight = FontWeight.SemiBold, FontSize = 12, Margin = new Thickness(0, 8, 0, 2),
-        });
+            Text = $"发布历史（最近 {Math.Min(hist.Count, 50)} 条）", FontWeight = FontWeight.SemiBold,
+            Margin = new Thickness(0, 8, 0, 2),
+        };
+        ApplyStyle(histTitle, UiStyleCatalog.BusDetail, 12, TextFg);
+        _detail.Children.Add(histTitle);
         if (hist.Count == 0)
         {
-            _detail.Children.Add(new TextBlock { Text = "（打开面板后开始捕获）", Foreground = Hint, FontSize = 11.5 });
+            var none = new TextBlock { Text = "（打开面板后开始捕获）" };
+            ApplyStyle(none, UiStyleCatalog.BusDetail, 11.5, Hint);
+            _detail.Children.Add(none);
             return;
         }
         foreach (var f in hist.AsEnumerable().Reverse().Take(50))
         {
-            _detail.Children.Add(new TextBlock
+            var tb = new TextBlock
             {
                 Text = $"{f.Time:HH:mm:ss.fff}  {Summarize(f.Payload)}",
-                FontSize = 11, FontFamily = new FontFamily("Consolas, Menlo, monospace"),
-                Foreground = Dim, TextTrimming = TextTrimming.CharacterEllipsis,
-            });
+                FontFamily = new FontFamily("Consolas, Menlo, monospace"),
+                TextTrimming = TextTrimming.CharacterEllipsis,
+            };
+            ApplyStyle(tb, UiStyleCatalog.BusDetail, 11, Dim);
+            _detail.Children.Add(tb);
         }
     }
 
@@ -276,36 +304,38 @@ public sealed class BusMonitorView : UserControl, IDisposable
         return string.Join(" ", parts);
     }
 
-    private static void AddHeader(Grid g, int col, string text)
+    private void AddHeader(Grid g, int col, string text)
     {
-        var tb = new TextBlock
-        {
-            Text = text,
-            FontWeight = FontWeight.SemiBold,
-            FontSize = 12,
-            Foreground = Dim,
-        };
+        var tb = new TextBlock { Text = text, FontWeight = FontWeight.SemiBold };
+        ApplyStyle(tb, UiStyleCatalog.BusHeader, 12, Dim);
         tb.SetValue(Grid.ColumnProperty, col);
         g.Children.Add(tb);
     }
 
-    private static void AddCell(Grid g, int col, string text, bool bold = false)
+    private void AddCell(Grid g, int col, string text, bool bold = false)
     {
         var tb = new TextBlock
         {
             Text = text,
-            FontSize = 12,
             FontWeight = bold ? FontWeight.Medium : FontWeight.Normal,
             FontFamily = new FontFamily("Consolas, Menlo, monospace"),
             TextTrimming = TextTrimming.CharacterEllipsis,
-            Foreground = bold ? Brushes.White : Brushes.White,
         };
+        ApplyStyle(tb, UiStyleCatalog.BusRow, 12, TextFg);
         tb.SetValue(Grid.ColumnProperty, col);
         g.Children.Add(tb);
+    }
+
+    private void OnStyleChanged()
+    {
+        ApplyStyle(_detailTitle, UiStyleCatalog.BusTitle, 12.5, TextFg);
+        Refresh();
+        RefreshDetail();
     }
 
     public void Dispose()
     {
+        UiStyleService.Current.StyleChanged -= OnStyleChanged;
         _bus.FramePublished -= OnFramePublished;
         _timer.Stop();
     }
