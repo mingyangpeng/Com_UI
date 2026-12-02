@@ -55,7 +55,7 @@ public sealed class NodeLibraryView : UserControl, IDisposable, IPanelParamsProv
     private Border? _selectedCard;                            // 当前选中卡片（选中态蓝色高亮）
     private readonly Border _dropLine = new()                 // 栏目落点指示（目标头上/下缘蓝色横线）
     {
-        Background = new SolidColorBrush(Color.FromRgb(0x0A, 0x84, 0xFF)),
+        Background = ThemeService.Current.AdaptiveBrush(Color.FromRgb(0x0A, 0x84, 0xFF)),
         Height = 2,
         CornerRadius = new CornerRadius(1),
         HorizontalAlignment = HorizontalAlignment.Left,
@@ -72,15 +72,15 @@ public sealed class NodeLibraryView : UserControl, IDisposable, IPanelParamsProv
     private string? _dragGroup;                               // 排序拖拽中的栏目名
 
     // macOS 深色配色：柔和层级灰 + 系统蓝强调 + 细分隔线
-    private static readonly Brush Dim = new SolidColorBrush(Color.FromRgb(0x98, 0x98, 0xA0));
-    private static readonly Brush Hint = new SolidColorBrush(Color.FromRgb(0x7C, 0x7C, 0x84));
-    private static readonly Brush Hairline = new SolidColorBrush(Color.FromArgb(0x1A, 0xFF, 0xFF, 0xFF));
-    private static readonly Brush GroupBg = new SolidColorBrush(Color.FromRgb(0x28, 0x28, 0x2C));
-    private static readonly Brush SelectBlue = new SolidColorBrush(Color.FromRgb(0x0A, 0x84, 0xFF));
-    private static readonly Brush CardBg = new SolidColorBrush(Color.FromRgb(0x2C, 0x2C, 0x31));
-    private static readonly Brush CardHover = new SolidColorBrush(Color.FromRgb(0x3A, 0x3A, 0x41));
-    private static readonly Brush CardSelected = new SolidColorBrush(Color.FromArgb(0x38, 0x0A, 0x84, 0xFF));
-    private static readonly Brush SubText = new SolidColorBrush(Color.FromRgb(0x8A, 0x8A, 0x92));
+    private static readonly Brush Dim = ThemeService.Current.AdaptiveBrush(Color.FromRgb(0x98, 0x98, 0xA0));
+    private static readonly Brush Hint = ThemeService.Current.AdaptiveBrush(Color.FromRgb(0x7C, 0x7C, 0x84));
+    private static readonly Brush Hairline = ThemeService.Current.AdaptiveBrush(Color.FromArgb(0x1A, 0xFF, 0xFF, 0xFF));
+    private static readonly Brush GroupBg = ThemeService.Current.AdaptiveBrush(Color.FromRgb(0x28, 0x28, 0x2C));
+    private static readonly Brush SelectBlue = ThemeService.Current.AdaptiveBrush(Color.FromRgb(0x0A, 0x84, 0xFF));
+    private static readonly Brush CardBg = ThemeService.Current.AdaptiveBrush(Color.FromRgb(0x2C, 0x2C, 0x31));
+    private static readonly Brush CardHover = ThemeService.Current.AdaptiveBrush(Color.FromRgb(0x3A, 0x3A, 0x41));
+    private static readonly Brush CardSelected = ThemeService.Current.AdaptiveBrush(Color.FromArgb(0x38, 0x0A, 0x84, 0xFF));
+    private static readonly Brush SubText = ThemeService.Current.AdaptiveBrush(Color.FromRgb(0x8A, 0x8A, 0x92));
 
     public NodeLibraryView(string? orderPath = null, IBus? bus = null)
     {
@@ -399,7 +399,7 @@ public sealed class NodeLibraryView : UserControl, IDisposable, IPanelParamsProv
         {
             bool active = Scopes[i] == _scope;
             var tab = _tabBorders[i];
-            tab.Background = active ? new SolidColorBrush(Color.FromArgb(0x38, 0x0A, 0x84, 0xFF)) : Brushes.Transparent;
+            tab.Background = active ? ThemeService.Current.AdaptiveBrush(Color.FromArgb(0x38, 0x0A, 0x84, 0xFF)) : Brushes.Transparent;
             tab.BorderBrush = active ? SelectBlue : Hairline;
             if (tab.Child is TextBlock t) t.Foreground = active ? Brushes.White : SubText;
         }
@@ -545,7 +545,7 @@ public sealed class NodeLibraryView : UserControl, IDisposable, IPanelParamsProv
             Text = name,
             FontSize = 12,
             FontWeight = FontWeight.SemiBold,
-            Foreground = new SolidColorBrush(Color.FromRgb(0xE8, 0xE8, 0xEC)),
+            Foreground = ThemeService.Current.AdaptiveBrush(Color.FromRgb(0xE8, 0xE8, 0xEC)),
             VerticalAlignment = VerticalAlignment.Center,
         };
         var countText = new TextBlock
@@ -604,7 +604,7 @@ public sealed class NodeLibraryView : UserControl, IDisposable, IPanelParamsProv
         var bar = new Border
         {
             Width = 2, Height = 10,
-            Background = new SolidColorBrush(Color.FromArgb(expanded ? (byte)0xFF : (byte)0x66, 0x0A, 0x84, 0xFF)),
+            Background = ThemeService.Current.AdaptiveBrush(Color.FromArgb(expanded ? (byte)0xFF : (byte)0x66, 0x0A, 0x84, 0xFF)),
             CornerRadius = new CornerRadius(1),
             Margin = new Thickness(0, 0, 5, 0),
             VerticalAlignment = VerticalAlignment.Center,
@@ -621,7 +621,7 @@ public sealed class NodeLibraryView : UserControl, IDisposable, IPanelParamsProv
         {
             Text = name,
             FontSize = 10.5,
-            Foreground = expanded ? new SolidColorBrush(Color.FromRgb(0xC8, 0xC8, 0xCE)) : SubText,
+            Foreground = expanded ? ThemeService.Current.AdaptiveBrush(Color.FromRgb(0xC8, 0xC8, 0xCE)) : SubText,
             VerticalAlignment = VerticalAlignment.Center,
         };
         var num = new TextBlock
@@ -936,7 +936,7 @@ public sealed class NodeLibraryView : UserControl, IDisposable, IPanelParamsProv
         {
             Text = text,
             FontSize = 9,
-            Foreground = new SolidColorBrush(Color.FromRgb(0xDE, 0xDE, 0xE3)),
+            Foreground = ThemeService.Current.AdaptiveBrush(Color.FromRgb(0xDE, 0xDE, 0xE3)),
             HorizontalAlignment = HorizontalAlignment.Center,
             VerticalAlignment = VerticalAlignment.Top,
             TextAlignment = TextAlignment.Center,
@@ -979,7 +979,7 @@ public sealed class NodeLibraryView : UserControl, IDisposable, IPanelParamsProv
     /// <summary>再次点击已选中算子并加入画布后，短暂把边框闪成绿色作反馈，再恢复选中态。</summary>
     private void FlashCard(Border card)
     {
-        var green = new SolidColorBrush(Color.FromRgb(0x30, 0xD1, 0x76));
+        var green = ThemeService.Current.AdaptiveBrush(Color.FromRgb(0x30, 0xD1, 0x76));
         card.BorderBrush = green;
         card.BorderThickness = new Thickness(2);
         var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(320) };

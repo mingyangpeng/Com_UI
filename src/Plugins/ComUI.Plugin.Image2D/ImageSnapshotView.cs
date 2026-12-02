@@ -8,6 +8,7 @@ using Avalonia.Media;
 using Avalonia.Media.Imaging;
 using Avalonia.Platform;
 using ComUI.Sdk;
+using ComUI.Sdk.Ui;
 
 namespace ComUI.Plugin.Image2D;
 
@@ -19,7 +20,7 @@ namespace ComUI.Plugin.Image2D;
 /// </summary>
 public sealed class ImageSnapshotView : UserControl, IDisposable
 {
-    private static readonly Brush Dim = new SolidColorBrush(Color.FromRgb(0x9D, 0x9D, 0x9D));
+    private static readonly Brush Dim = ThemeService.Current.AdaptiveBrush(Color.FromRgb(0x9D, 0x9D, 0x9D));
 
     private readonly GlImageRenderer _renderer = new();
     private readonly Image _image = new() { Stretch = Stretch.None, HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top };
@@ -50,7 +51,7 @@ public sealed class ImageSnapshotView : UserControl, IDisposable
 
         _renderer.UploadImage(w, h, bgra);
 
-        Background = new SolidColorBrush(Color.FromRgb(0x1E, 0x1E, 0x20));
+        Background = ThemeService.Current.AdaptiveBrush(Color.FromRgb(0x1E, 0x1E, 0x20));
         var toolbar = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*,Auto"), Margin = new Thickness(8, 8, 8, 4) };
         var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
         buttons.Children.Add(GhostBtn("＋", () => ZoomAt(_vpW / 2.0, _vpH / 2.0, 1.25), "以视图中心放大 1.25×（像素级检视）"));
@@ -63,7 +64,7 @@ public sealed class ImageSnapshotView : UserControl, IDisposable
 
         _imageArea = new Border
         {
-            Background = new SolidColorBrush(Color.FromRgb(0x16, 0x16, 0x18)),
+            Background = ThemeService.Current.AdaptiveBrush(Color.FromRgb(0x16, 0x16, 0x18)),
             ClipToBounds = true,
             Child = _image,
         };

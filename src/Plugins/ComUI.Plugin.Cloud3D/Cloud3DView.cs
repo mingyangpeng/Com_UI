@@ -15,6 +15,7 @@ using Avalonia.Platform;
 using ComUI.Sdk;
 using ComUI.Plugin.Cloud3D.Workbench;
 using OpenTK.Mathematics;
+using ComUI.Sdk.Ui;
 
 namespace ComUI.Plugin.Cloud3D;
 
@@ -27,9 +28,9 @@ namespace ComUI.Plugin.Cloud3D;
 /// （_uploadCursor），一切变更经命令 Apply 或 Notify 事件供能（Document.Changed → 渲染映射表/树刷新）。
 /// </summary>
 public sealed partial class Cloud3DView : UserControl, IDisposable, IPanelParamsProvider,
-    ICloudWorkbench, IRenderBridge, ICloudWorkbenchView
+    ICloudWorkbench, IRenderBridge, ICloudWorkbenchView, IThemeAware
 {
-    private static readonly Brush Dim = new SolidColorBrush(Color.FromRgb(0x9D, 0x9D, 0x9D));
+    private static readonly Brush Dim = ThemeService.Current.AdaptiveBrush(Color.FromRgb(0x9D, 0x9D, 0x9D));
 
     private const string SelfId = "ui.cloud3d.view";
 
@@ -55,13 +56,13 @@ public sealed partial class Cloud3DView : UserControl, IDisposable, IPanelParams
     private readonly Rectangle _rubber = new()
     {
         IsVisible = false, StrokeThickness = 1,
-        Stroke = new SolidColorBrush(Color.FromRgb(0x4F, 0xC3, 0xF7)),
+        Stroke = ThemeService.Current.AdaptiveBrush(Color.FromRgb(0x4F, 0xC3, 0xF7)),
         StrokeDashArray = new AvaloniaList<double> { 4, 2 },
     };
     private readonly Ellipse _pickMark = new()
     {
         IsVisible = false, Width = 11, Height = 11, StrokeThickness = 1.5,
-        Stroke = new SolidColorBrush(Color.FromRgb(0xFF, 0x26, 0xFF)),
+        Stroke = ThemeService.Current.AdaptiveBrush(Color.FromRgb(0xFF, 0x26, 0xFF)),
     };
 
     // 右下角 XYZ 坐标轴指示器
@@ -129,18 +130,18 @@ public sealed partial class Cloud3DView : UserControl, IDisposable, IPanelParams
     private readonly TextBlock _measureInfo = new() { FontSize = 11.5, Foreground = Dim, TextWrapping = TextWrapping.Wrap, FontFamily = new Avalonia.Media.FontFamily("Cascadia Mono, Consolas, monospace") };
     private readonly TextBlock _pickHistoryInfo = new() { FontSize = 11.5, Foreground = Dim, TextWrapping = TextWrapping.Wrap, Text = "无（拾取命中自动记录）" };
     private (double x, double y, double z, double w, double h)? _lastSelBounds;   // 最近框选的世界包围盒（ROI 类参数预填）
-    private static readonly Brush MeasureBrush = new SolidColorBrush(Color.FromRgb(0xFF, 0xD6, 0x0A));
-    private static readonly Brush PolyBrush = new SolidColorBrush(Color.FromRgb(0xBF, 0x5A, 0xF2));
-    private static readonly Brush RegistBrush = new SolidColorBrush(Color.FromRgb(0xFF, 0x26, 0xFF));
-    private static readonly Brush ActiveTintYellow = new SolidColorBrush(Color.FromArgb(0x2E, 0xFF, 0xD6, 0x0A));   // 量测激活（systemYellow tint）
-    private static readonly Brush ActiveTintPurple = new SolidColorBrush(Color.FromArgb(0x2E, 0xBF, 0x5A, 0xF2));   // 多边形激活（systemPurple tint）
-    private static readonly Brush ActiveTintMagenta = new SolidColorBrush(Color.FromArgb(0x26, 0xFF, 0x26, 0xFF));  // 配准激活（magenta tint）
-    private static readonly Brush ActiveTintBlue = new SolidColorBrush(Color.FromArgb(0x2E, 0x0A, 0x84, 0xFF));     // 锁俯仰激活（systemBlue tint）
+    private static readonly Brush MeasureBrush = ThemeService.Current.AdaptiveBrush(Color.FromRgb(0xFF, 0xD6, 0x0A));
+    private static readonly Brush PolyBrush = ThemeService.Current.AdaptiveBrush(Color.FromRgb(0xBF, 0x5A, 0xF2));
+    private static readonly Brush RegistBrush = ThemeService.Current.AdaptiveBrush(Color.FromRgb(0xFF, 0x26, 0xFF));
+    private static readonly Brush ActiveTintYellow = ThemeService.Current.AdaptiveBrush(Color.FromArgb(0x2E, 0xFF, 0xD6, 0x0A));   // 量测激活（systemYellow tint）
+    private static readonly Brush ActiveTintPurple = ThemeService.Current.AdaptiveBrush(Color.FromArgb(0x2E, 0xBF, 0x5A, 0xF2));   // 多边形激活（systemPurple tint）
+    private static readonly Brush ActiveTintMagenta = ThemeService.Current.AdaptiveBrush(Color.FromArgb(0x26, 0xFF, 0x26, 0xFF));  // 配准激活（magenta tint）
+    private static readonly Brush ActiveTintBlue = ThemeService.Current.AdaptiveBrush(Color.FromArgb(0x2E, 0x0A, 0x84, 0xFF));     // 锁俯仰激活（systemBlue tint）
     private readonly TextBlock _emptyState = new()
     {
         Text = "Ctrl+左键框选 · 拖拽导入点云 · 按住把手拖动工具组",
         FontSize = 12,
-        Foreground = new SolidColorBrush(Color.FromRgb(0x9D, 0x9D, 0x9D)),
+        Foreground = ThemeService.Current.AdaptiveBrush(Color.FromRgb(0x9D, 0x9D, 0x9D)),
         HorizontalAlignment = HorizontalAlignment.Center,
         VerticalAlignment = VerticalAlignment.Center,
         IsHitTestVisible = false,
@@ -236,7 +237,7 @@ public sealed partial class Cloud3DView : UserControl, IDisposable, IPanelParams
         _bus = bus;
         _ctx = ctx;
         _renderer = new GlCloudRenderer(allowBackgroundWorker: !embed);   // 内嵌预览禁后台 worker（多 worker GL 上下文互卡死锁）
-        Background = new SolidColorBrush(Color.FromRgb(0x1E, 0x1E, 0x20));
+        Background = ThemeService.Current.AdaptiveBrush(Color.FromRgb(0x1E, 0x1E, 0x20));
         Focusable = true;
         if (embed)
         {
@@ -326,7 +327,7 @@ public sealed partial class Cloud3DView : UserControl, IDisposable, IPanelParams
         _tripod.Children.Add(new Ellipse
         {
             Width = 72, Height = 72,
-            Stroke = new SolidColorBrush(Color.FromArgb(0x28, 0xFF, 0xFF, 0xFF)),
+            Stroke = ThemeService.Current.AdaptiveBrush(Color.FromArgb(0x28, 0xFF, 0xFF, 0xFF)),
             StrokeThickness = 1,
         });
         _tripod.Children.Add(_axZ);
@@ -338,7 +339,7 @@ public sealed partial class Cloud3DView : UserControl, IDisposable, IPanelParams
 
         _viewArea = new Border
         {
-            Background = new SolidColorBrush(Color.FromRgb(0x16, 0x16, 0x18)),
+            Background = ThemeService.Current.AdaptiveBrush(Color.FromRgb(0x16, 0x16, 0x18)),
             ClipToBounds = true,
             Child = new Grid { Children = { _image, _overlay, _tripod } },
         };
@@ -439,7 +440,7 @@ public sealed partial class Cloud3DView : UserControl, IDisposable, IPanelParams
         toolbarHost.Children.Add(new Border
         {
             VerticalAlignment = VerticalAlignment.Bottom, Height = 1,
-            Background = new SolidColorBrush(Color.FromArgb(0x22, 0xFF, 0xFF, 0xFF)),
+            Background = ThemeService.Current.AdaptiveBrush(Color.FromArgb(0x22, 0xFF, 0xFF, 0xFF)),
         });
 
         var root = new Grid { RowDefinitions = new RowDefinitions("Auto,*") };
@@ -453,7 +454,7 @@ public sealed partial class Cloud3DView : UserControl, IDisposable, IPanelParams
             _viewArea.Child = new TextBlock
             {
                 Text = "无 GL 上下文",
-                Foreground = new SolidColorBrush(Color.FromRgb(0xF1, 0x4C, 0x4C)),
+                Foreground = ThemeService.Current.AdaptiveBrush(Color.FromRgb(0xF1, 0x4C, 0x4C)),
                 HorizontalAlignment = HorizontalAlignment.Center,
                 VerticalAlignment = VerticalAlignment.Center,
             };
@@ -480,7 +481,7 @@ public sealed partial class Cloud3DView : UserControl, IDisposable, IPanelParams
         const string body =
             "M2.2,5.2 L13.8,5.2 A1.6,1.6 0 0 1 15.4,6.8 L15.4,13.2 A1.6,1.6 0 0 1 13.8,14.8 L2.2,14.8 A1.6,1.6 0 0 1 0.6,13.2 L0.6,6.8 A1.6,1.6 0 0 1 2.2,5.2 Z";
         const string top = "M5.4,5.2 L6.2,3.2 L9.8,3.2 L10.6,5.2";
-        var brush = new SolidColorBrush(Color.FromRgb(0xE8, 0xE8, 0xEA));
+        var brush = ThemeService.Current.AdaptiveBrush(Color.FromRgb(0xE8, 0xE8, 0xEA));
         var canvas = new Panel { Width = 16, Height = 16 };
         canvas.Children.Add(new Avalonia.Controls.Shapes.Path
         {
@@ -1494,7 +1495,7 @@ public sealed partial class Cloud3DView : UserControl, IDisposable, IPanelParams
             var label = new TextBlock
             {
                 FontSize = 11, Foreground = MeasureBrush, IsVisible = false,
-                Background = new SolidColorBrush(Color.FromArgb(0x88, 0x20, 0x20, 0x22)),
+                Background = ThemeService.Current.AdaptiveBrush(Color.FromArgb(0x88, 0x20, 0x20, 0x22)),
                 Padding = new Thickness(3, 1),
             };
             _measureLayer.Children.Add(label);
@@ -1655,7 +1656,7 @@ public sealed partial class Cloud3DView : UserControl, IDisposable, IPanelParams
         if (_lockPitchBtn is not null)
         {
             if (_lockPitch)
-                _lockPitchBtn.Background = new SolidColorBrush(Color.FromRgb(0x2A, 0x3A, 0x5A));
+                _lockPitchBtn.Background = ThemeService.Current.AdaptiveBrush(Color.FromRgb(0x2A, 0x3A, 0x5A));
             else
                 _lockPitchBtn.ClearValue(Button.BackgroundProperty);
         }
@@ -1792,7 +1793,7 @@ public sealed partial class Cloud3DView : UserControl, IDisposable, IPanelParams
         var tb = new TextBlock
         {
             FontSize = 11.5,
-            Foreground = new SolidColorBrush(Color.FromRgb(0xD8, 0xD8, 0xDC)),
+            Foreground = ThemeService.Current.AdaptiveBrush(Color.FromRgb(0xD8, 0xD8, 0xDC)),
             FontFamily = new Avalonia.Media.FontFamily("Cascadia Mono, Consolas, monospace"),
         };
         var sb = new System.Text.StringBuilder();
@@ -1803,7 +1804,7 @@ public sealed partial class Cloud3DView : UserControl, IDisposable, IPanelParams
         tb.Text = sb.ToString();
         _helpOverlay = new Border
         {
-            Background = new SolidColorBrush(Color.FromArgb(0xE8, 0x1A, 0x1A, 0x1C)),
+            Background = ThemeService.Current.AdaptiveBrush(Color.FromArgb(0xE8, 0x1A, 0x1A, 0x1C)),
             CornerRadius = new CornerRadius(10),
             Padding = new Thickness(18, 14),
             MaxWidth = 560,
@@ -2065,6 +2066,12 @@ public sealed partial class Cloud3DView : UserControl, IDisposable, IPanelParams
         _viewArea.Cursor = (_measureMode || _polyMode || _registMode)
             ? new Cursor(StandardCursorType.Cross)
             : new Cursor(StandardCursorType.Arrow);
+    }
+
+    /// <summary>主题切换：GL 清屏色取自 ThemeService.Current.Theme，重绘画面使新色生效。</summary>
+    public void OnThemeChanged(AppTheme theme)
+    {
+        Draw();
     }
 
     private void Draw()

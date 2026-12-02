@@ -9,6 +9,7 @@ using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Layout;
 using Avalonia.Media;
+using ComUI.Sdk.Ui;
 
 namespace ComUI.Plugin.Cloud3D;
 
@@ -127,7 +128,7 @@ public sealed class CloudToolbarController
             {
                 Width = 7,
                 Margin = new Thickness(0, 2, 2, 2),
-                Background = new SolidColorBrush(Color.FromArgb(0x30, 0xFF, 0xFF, 0xFF)),
+                Background = ThemeService.Current.AdaptiveBrush(Color.FromArgb(0x30, 0xFF, 0xFF, 0xFF)),
                 CornerRadius = new CornerRadius(2),
                 Cursor = new Cursor(StandardCursorType.SizeAll),
             };
@@ -370,7 +371,7 @@ public sealed class CloudToolbarController
     private static Border BuildToolSeparator() => new()
     {
         Width = 1, Height = 16, Margin = new Thickness(5, 0),
-        Background = new SolidColorBrush(Color.FromArgb(0x30, 0xFF, 0xFF, 0xFF)),
+        Background = ThemeService.Current.AdaptiveBrush(Color.FromArgb(0x30, 0xFF, 0xFF, 0xFF)),
         VerticalAlignment = VerticalAlignment.Center,
     };
 }

@@ -4,6 +4,7 @@ using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
 using Avalonia.Layout;
 using Avalonia.Media;
+using ComUI.Sdk.Ui;
 
 namespace ComUI.Host.Views;
 
@@ -24,7 +25,7 @@ public sealed class WelcomeView : UserControl
         {
             Text = "插件化显示框架（Avalonia 跨平台） · 宿主 v0.3.0 · UI / 算法双目录插件",
             FontSize = 13,
-            Foreground = new SolidColorBrush(Color.FromRgb(0x9D, 0x9D, 0x9D)),
+            Foreground = ThemeService.Current.AdaptiveBrush(Color.FromRgb(0x9D, 0x9D, 0x9D)),
             Margin = new Thickness(0, 8, 0, 30),
         });
 
@@ -54,16 +55,16 @@ public sealed class WelcomeView : UserControl
         {
             Text = body,
             TextWrapping = TextWrapping.Wrap,
-            Foreground = new SolidColorBrush(Color.FromRgb(0x9D, 0x9D, 0x9D)),
+            Foreground = ThemeService.Current.AdaptiveBrush(Color.FromRgb(0x9D, 0x9D, 0x9D)),
             Margin = new Thickness(0, 6, 0, 0),
             FontSize = 12.5,
         });
 
         return new Border
         {
-            Background = new SolidColorBrush(Color.FromRgb(0x26, 0x26, 0x29)),
+            Background = ThemeService.Current.AdaptiveBrush(Color.FromRgb(0x26, 0x26, 0x29)),
             CornerRadius = new CornerRadius(6),
-            BorderBrush = new SolidColorBrush(Color.FromRgb(0x31, 0x31, 0x35)),
+            BorderBrush = ThemeService.Current.AdaptiveBrush(Color.FromRgb(0x31, 0x31, 0x35)),
             BorderThickness = new Thickness(1),
             Padding = new Thickness(18, 14),
             Margin = new Thickness(0, 0, 0, 12),

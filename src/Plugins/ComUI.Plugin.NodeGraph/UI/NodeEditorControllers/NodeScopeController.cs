@@ -8,6 +8,7 @@ using Avalonia.Controls.Shapes;
 using Avalonia.Input;
 using Avalonia.Media;
 using IOPath = System.IO.Path;
+using ComUI.Sdk.Ui;
 
 namespace ComUI.Plugin.NodeGraph;
 
@@ -118,11 +119,11 @@ public sealed class NodeScopeController
             // 视觉框：纯显示，不参与命中——框内空白点击应穿透到画布（平移/取消选中），只有边框线可点
             var box = new Rectangle
             {
-                Stroke = new SolidColorBrush(editing
+                Stroke = ThemeService.Current.AdaptiveBrush(editing
                     ? Color.FromRgb(0xEF, 0x9F, 0x27) : Color.FromRgb(0x7F, 0x77, 0xDD)),
                 StrokeThickness = editing ? 2 : 1.5,
                 StrokeDashArray = new AvaloniaList<double> { 6, 4 },
-                Fill = new SolidColorBrush(Color.FromArgb(0x0E, 0x7F, 0x77, 0xDD)),
+                Fill = ThemeService.Current.AdaptiveBrush(Color.FromArgb(0x0E, 0x7F, 0x77, 0xDD)),
                 IsHitTestVisible = false,
             };
             Canvas.SetLeft(box, r.X);
@@ -257,8 +258,8 @@ public sealed class NodeScopeController
             var handle = new Rectangle
             {
                 Width = 10, Height = 10,
-                Fill = new SolidColorBrush(Color.FromRgb(0xEF, 0x9F, 0x27)),
-                Stroke = new SolidColorBrush(Color.FromRgb(0x23, 0x23, 0x26)),
+                Fill = ThemeService.Current.AdaptiveBrush(Color.FromRgb(0xEF, 0x9F, 0x27)),
+                Stroke = ThemeService.Current.AdaptiveBrush(Color.FromRgb(0x23, 0x23, 0x26)),
                 StrokeThickness = 1,
                 Cursor = new Cursor(cursor),
             };

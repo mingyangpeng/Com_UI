@@ -1,19 +1,32 @@
 <Application xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-             x:Class="ComUI.Host.App"
-             RequestedThemeVariant="Dark">
+             x:Class="ComUI.Host.App">
 
-    <!-- 共享颜色 -->
+    <!-- 共享颜色：x:Key 与 ThemePalette 语义 key 对应，启动/切换时由 App 注入 ThemeService 单例 Brush，
+         样式与代码中统一用 {DynamicResource Key} 引用，主题切换自动刷新。 -->
     <Application.Resources>
         <ResourceDictionary>
-            <SolidColorBrush x:Key="BgBrush">#1E1E1E</SolidColorBrush>
-            <SolidColorBrush x:Key="PanelBrush">#252526</SolidColorBrush>
-            <SolidColorBrush x:Key="PanelDarkBrush">#1B1B1C</SolidColorBrush>
-            <SolidColorBrush x:Key="BorderBrush">#3E3E42</SolidColorBrush>
-            <SolidColorBrush x:Key="TextBrush">#D4D4D4</SolidColorBrush>
-            <SolidColorBrush x:Key="TextDimBrush">#9D9D9D</SolidColorBrush>
-            <SolidColorBrush x:Key="AccentBrush">#0E639C</SolidColorBrush>
-            <SolidColorBrush x:Key="AccentHoverBrush">#1177BB</SolidColorBrush>
+            <SolidColorBrush x:Key="Bg">#1E1E1E</SolidColorBrush>
+            <SolidColorBrush x:Key="Panel">#252526</SolidColorBrush>
+            <SolidColorBrush x:Key="PanelAlt">#2A2A2E</SolidColorBrush>
+            <SolidColorBrush x:Key="PanelDeep">#232326</SolidColorBrush>
+            <SolidColorBrush x:Key="Border">#3F3F44</SolidColorBrush>
+            <SolidColorBrush x:Key="Text">#E6E6EA</SolidColorBrush>
+            <SolidColorBrush x:Key="TextDim">#9D9D9D</SolidColorBrush>
+            <SolidColorBrush x:Key="TextHint">#77777C</SolidColorBrush>
+            <SolidColorBrush x:Key="Accent">#0A84FF</SolidColorBrush>
+            <SolidColorBrush x:Key="AccentHover">#2B95FF</SolidColorBrush>
+            <SolidColorBrush x:Key="Hover">#2E2E33</SolidColorBrush>
+            <SolidColorBrush x:Key="Selected">#0A84FF</SolidColorBrush>
+            <SolidColorBrush x:Key="GridLine">#333337</SolidColorBrush>
+            <SolidColorBrush x:Key="GhostBg">#3A3A3E</SolidColorBrush>
+            <SolidColorBrush x:Key="GhostHover">#46464A</SolidColorBrush>
+            <SolidColorBrush x:Key="PrimaryHover">#2B95FF</SolidColorBrush>
+            <SolidColorBrush x:Key="PrimaryPressed">#0A6CD6</SolidColorBrush>
+            <SolidColorBrush x:Key="Danger">#D93A3A</SolidColorBrush>
+            <SolidColorBrush x:Key="DangerHover">#E85050</SolidColorBrush>
+            <SolidColorBrush x:Key="DangerPressed">#BF2E2E</SolidColorBrush>
+            <SolidColorBrush x:Key="Disabled">#313437</SolidColorBrush>
         </ResourceDictionary>
     </Application.Resources>
 
@@ -23,8 +36,8 @@
 
         <!-- 次要按钮（macOS 次级：灰底、圆角 6、紧凑） -->
         <Style Selector="Button.ghost">
-            <Setter Property="Background" Value="#3A3A3E"/>
-            <Setter Property="Foreground" Value="#E8E8EA"/>
+            <Setter Property="Background" Value="{DynamicResource GhostBg}"/>
+            <Setter Property="Foreground" Value="{DynamicResource Text}"/>
             <Setter Property="Padding" Value="14,5"/>
             <Setter Property="CornerRadius" Value="6"/>
             <Setter Property="FontSize" Value="12"/>
@@ -32,15 +45,15 @@
             <Setter Property="Cursor" Value="Hand"/>
         </Style>
         <Style Selector="Button.ghost:pointer /template/ ContentPresenter">
-            <Setter Property="Background" Value="#46464A"/>
+            <Setter Property="Background" Value="{DynamicResource GhostHover}"/>
         </Style>
         <Style Selector="Button.ghost:pressed /template/ ContentPresenter">
-            <Setter Property="Background" Value="#333336"/>
+            <Setter Property="Background" Value="{DynamicResource Hover}"/>
         </Style>
 
         <!-- 主操作按钮（macOS 风格：系统蓝、圆角、紧凑） -->
         <Style Selector="Button.primary">
-            <Setter Property="Background" Value="#0A84FF"/>
+            <Setter Property="Background" Value="{DynamicResource Accent}"/>
             <Setter Property="Foreground" Value="White"/>
             <Setter Property="Padding" Value="18,5"/>
             <Setter Property="CornerRadius" Value="6"/>
@@ -49,14 +62,14 @@
             <Setter Property="Cursor" Value="Hand"/>
         </Style>
         <Style Selector="Button.primary:pointer /template/ ContentPresenter">
-            <Setter Property="Background" Value="#2B95FF"/>
+            <Setter Property="Background" Value="{DynamicResource PrimaryHover}"/>
         </Style>
         <Style Selector="Button.primary:pressed /template/ ContentPresenter">
-            <Setter Property="Background" Value="#0A6CD6"/>
+            <Setter Property="Background" Value="{DynamicResource PrimaryPressed}"/>
         </Style>
         <!-- 危险操作按钮（macOS 红色：删除/清空等破坏性确认） -->
         <Style Selector="Button.danger">
-            <Setter Property="Background" Value="#D93A3A"/>
+            <Setter Property="Background" Value="{DynamicResource Danger}"/>
             <Setter Property="Foreground" Value="White"/>
             <Setter Property="Padding" Value="18,5"/>
             <Setter Property="CornerRadius" Value="6"/>
@@ -65,14 +78,14 @@
             <Setter Property="Cursor" Value="Hand"/>
         </Style>
         <Style Selector="Button.danger:pointer /template/ ContentPresenter">
-            <Setter Property="Background" Value="#E85050"/>
+            <Setter Property="Background" Value="{DynamicResource DangerHover}"/>
         </Style>
         <Style Selector="Button.danger:pressed /template/ ContentPresenter">
-            <Setter Property="Background" Value="#BF2E2E"/>
+            <Setter Property="Background" Value="{DynamicResource DangerPressed}"/>
         </Style>
         <Style Selector="Button.primary:disabled /template/ ContentPresenter">
-            <Setter Property="Background" Value="#313437"/>
-            <Setter Property="Foreground" Value="#9D9D9D"/>
+            <Setter Property="Background" Value="{DynamicResource Disabled}"/>
+            <Setter Property="Foreground" Value="{DynamicResource TextHint}"/>
         </Style>
 
         <!-- 算子库搜索框：去掉 FluentTheme 焦点蓝框，保留输入功能（外由宿主 Border 画胶囊底） -->
@@ -93,18 +106,18 @@
 
         <!-- 对话框输入控件（macOS 内嵌深色 + 细边框） -->
         <Style Selector="TextBox.input">
-            <Setter Property="Background" Value="#2A2A2E"/>
-            <Setter Property="Foreground" Value="#FFFFFF"/>
-            <Setter Property="CaretBrush" Value="White"/>
+            <Setter Property="Background" Value="{DynamicResource PanelAlt}"/>
+            <Setter Property="Foreground" Value="{DynamicResource Text}"/>
+            <Setter Property="CaretBrush" Value="{DynamicResource Text}"/>
             <Setter Property="CornerRadius" Value="6"/>
-            <Setter Property="BorderBrush" Value="#3F3F44"/>
+            <Setter Property="BorderBrush" Value="{DynamicResource Border}"/>
             <Setter Property="BorderThickness" Value="1"/>
             <Setter Property="Padding" Value="9,5"/>
             <Setter Property="MinHeight" Value="28"/>
             <Setter Property="FontSize" Value="12.5"/>
         </Style>
         <Style Selector="NumericUpDown.input">
-            <Setter Property="Background" Value="#2A2A2E"/>
+            <Setter Property="Background" Value="{DynamicResource PanelAlt}"/>
             <Setter Property="CornerRadius" Value="6"/>
             <Setter Property="BorderThickness" Value="0"/>
             <Setter Property="ButtonSpinnerLocation" Value="Right"/>
@@ -112,7 +125,7 @@
             <Setter Property="FontSize" Value="12.5"/>
         </Style>
         <Style Selector="ComboBox.input">
-            <Setter Property="Background" Value="#2A2A2E"/>
+            <Setter Property="Background" Value="{DynamicResource PanelAlt}"/>
             <Setter Property="CornerRadius" Value="6"/>
             <Setter Property="BorderThickness" Value="0"/>
             <Setter Property="MinHeight" Value="28"/>
@@ -128,14 +141,14 @@
         </Style>
 
         <Style Selector="Window.dialog">
-            <Setter Property="Background" Value="#232326"/>
+            <Setter Property="Background" Value="{DynamicResource PanelDeep}"/>
             <Setter Property="FontFamily" Value="Microsoft YaHei UI, Segoe UI, Noto Sans CJK SC, WenQuanYi Micro Hei, Ubuntu, sans-serif"/>
         </Style>
 
         <!-- 标签页关闭按钮 -->
         <Style Selector="Button.tabclose">
             <Setter Property="Background" Value="Transparent"/>
-            <Setter Property="Foreground" Value="#9D9D9D"/>
+            <Setter Property="Foreground" Value="{DynamicResource TextDim}"/>
             <Setter Property="FontSize" Value="9"/>
             <Setter Property="Padding" Value="0"/>
             <Setter Property="Width" Value="18"/>
@@ -144,14 +157,14 @@
             <Setter Property="Cursor" Value="Hand"/>
         </Style>
         <Style Selector="Button.tabclose:pointer /template/ ContentPresenter">
-            <Setter Property="Background" Value="#4F4F4F"/>
-            <Setter Property="Foreground" Value="White"/>
+            <Setter Property="Background" Value="{DynamicResource Hover}"/>
+            <Setter Property="Foreground" Value="{DynamicResource Text}"/>
         </Style>
 
         <!-- 侧边栏条目（面板 / 算法列表行） -->
         <Style Selector="Button.sideitem">
             <Setter Property="Background" Value="Transparent"/>
-            <Setter Property="Foreground" Value="#CFCFD4"/>
+            <Setter Property="Foreground" Value="{DynamicResource Text}"/>
             <Setter Property="FontSize" Value="12.5"/>
             <Setter Property="Padding" Value="10,6"/>
             <Setter Property="CornerRadius" Value="5"/>
@@ -159,11 +172,11 @@
             <Setter Property="Cursor" Value="Hand"/>
         </Style>
         <Style Selector="Button.sideitem:pointer /template/ ContentPresenter">
-            <Setter Property="Background" Value="#2E2E33"/>
-            <Setter Property="Foreground" Value="White"/>
+            <Setter Property="Background" Value="{DynamicResource Hover}"/>
+            <Setter Property="Foreground" Value="{DynamicResource Text}"/>
         </Style>
         <Style Selector="Button.sideitem:pressed /template/ ContentPresenter">
-            <Setter Property="Background" Value="#38383E"/>
+            <Setter Property="Background" Value="{DynamicResource GhostHover}"/>
         </Style>
 
         <!-- 活动栏按钮 -->
@@ -171,26 +184,42 @@
             <Setter Property="Background" Value="Transparent"/>
             <Setter Property="CornerRadius" Value="7"/>
             <Setter Property="Margin" Value="4,2"/>
-            <Setter Property="Foreground" Value="#868690"/>
+            <Setter Property="Foreground" Value="{DynamicResource TextHint}"/>
             <Setter Property="FontSize" Value="17"/>
             <Setter Property="Width" Value="46"/>
             <Setter Property="Height" Value="42"/>
             <Setter Property="Cursor" Value="Hand"/>
         </Style>
         <Style Selector="Button.activity:pointer /template/ ContentPresenter">
-            <Setter Property="Background" Value="#2A2D2E"/>
-            <Setter Property="Foreground" Value="White"/>
+            <Setter Property="Background" Value="{DynamicResource Hover}"/>
+            <Setter Property="Foreground" Value="{DynamicResource Text}"/>
         </Style>
 
         <!-- 分隔条 -->
         <Style Selector="GridSplitter">
-            <Setter Property="Background" Value="#333337"/>
+            <Setter Property="Background" Value="{DynamicResource GridLine}"/>
         </Style>
 
         <!-- 列表滚动条区域背景 -->
         <Style Selector="ListBox">
             <Setter Property="Background" Value="Transparent"/>
             <Setter Property="BorderThickness" Value="0"/>
+        </Style>
+
+        <!-- 顶部菜单栏与弹出子菜单：跟随主题（FluentTheme 默认用系统亮色，深色主题下白底黑字） -->
+        <Style Selector="Menu">
+            <Setter Property="Background" Value="{DynamicResource Panel}"/>
+            <Setter Property="Foreground" Value="{DynamicResource Text}"/>
+        </Style>
+        <Style Selector="MenuItem">
+            <Setter Property="Foreground" Value="{DynamicResource Text}"/>
+            <Setter Property="Background" Value="{DynamicResource Panel}"/>
+        </Style>
+        <Style Selector="MenuItem:pointerover">
+            <Setter Property="Background" Value="{DynamicResource Hover}"/>
+        </Style>
+        <Style Selector="MenuItem:selected">
+            <Setter Property="Background" Value="{DynamicResource Hover}"/>
         </Style>
     </Application.Styles>
 </Application>

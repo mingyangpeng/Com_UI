@@ -7,6 +7,7 @@ using Avalonia.VisualTree;
 using ComUI.Core.Split;
 using ComUI.Host.Views;
 using ComUI.Sdk;
+using ComUI.Sdk.Ui;
 
 namespace ComUI.Host.Shell;
 
@@ -434,7 +435,7 @@ public partial class MainWindow
             var child = RenderNode(c.Children[i]);
             if (i > 0)
             {
-                var splitter = new GridSplitter { Background = new SolidColorBrush(Color.FromRgb(0x2A, 0x2A, 0x2E)) };
+                var splitter = new GridSplitter { Background = ThemeService.Current.AdaptiveBrush(Color.FromRgb(0x2A, 0x2A, 0x2E)) };
                 if (c.Vertical) { splitter.Height = 4; Grid.SetRow(splitter, i * 2 - 1); }
                 else { splitter.Width = 4; Grid.SetColumn(splitter, i * 2 - 1); }
                 grid.Children.Add(splitter);
@@ -449,7 +450,7 @@ public partial class MainWindow
     /// <summary>构建一个标签组（TabControl，承载该组全部标签页）。</summary>
     private Control BuildGroup(SplitLeaf leaf)
     {
-        var tc = new TabControl { Background = new SolidColorBrush(Color.FromRgb(0x1E, 0x1E, 0x20)) };
+        var tc = new TabControl { Background = ThemeService.Current.AdaptiveBrush(Color.FromRgb(0x1E, 0x1E, 0x20)) };
         foreach (var key in leaf.PanelIds)
         {
             if (!_tabs.TryGetValue(key, out var ti)) continue;
@@ -509,15 +510,15 @@ public partial class MainWindow
         _dragOverlay = new Canvas { IsHitTestVisible = false, Background = Brushes.Transparent };
         _dragPreview = new Border
         {
-            Background = new SolidColorBrush(Color.FromArgb(0x30, 0x4F, 0xC3, 0xF7)),
-            BorderBrush = new SolidColorBrush(Color.FromRgb(0x4F, 0xC3, 0xF7)),
+            Background = ThemeService.Current.AdaptiveBrush(Color.FromArgb(0x30, 0x4F, 0xC3, 0xF7)),
+            BorderBrush = ThemeService.Current.AdaptiveBrush(Color.FromRgb(0x4F, 0xC3, 0xF7)),
             BorderThickness = new Thickness(2),
             CornerRadius = new CornerRadius(4),
             IsHitTestVisible = false,
         };
         _dragInsertLine = new Border
         {
-            Background = new SolidColorBrush(Color.FromRgb(0x4F, 0xC3, 0xF7)),
+            Background = ThemeService.Current.AdaptiveBrush(Color.FromRgb(0x4F, 0xC3, 0xF7)),
             Width = 3,
             CornerRadius = new CornerRadius(1.5),
             IsHitTestVisible = false,

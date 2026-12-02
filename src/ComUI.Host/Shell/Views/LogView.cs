@@ -3,6 +3,7 @@ using ComUI.Core;
 using Avalonia.Controls.Documents;
 using Avalonia.Controls.Templates;
 using Avalonia.Media;
+using ComUI.Sdk.Ui;
 
 namespace ComUI.Host.Views;
 
@@ -15,7 +16,7 @@ public sealed class LogView : UserControl
         FontSize = 12,
     };
 
-    private static readonly Brush Dim = new SolidColorBrush(Color.FromRgb(0x77, 0x77, 0x7C));
+    private static readonly Brush Dim = ThemeService.Current.AdaptiveBrush(Color.FromRgb(0x77, 0x77, 0x7C));
 
     public LogView()
     {

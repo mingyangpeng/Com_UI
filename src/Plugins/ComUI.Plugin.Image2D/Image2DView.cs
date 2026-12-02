@@ -11,6 +11,7 @@ using Avalonia.Media;
 using Avalonia.Media.Imaging;
 using Avalonia.Platform;
 using ComUI.Sdk;
+using ComUI.Sdk.Ui;
 
 namespace ComUI.Plugin.Image2D;
 
@@ -20,9 +21,9 @@ namespace ComUI.Plugin.Image2D;
 /// Ctrl+左键拖拽框选 ROI（发布 sel/roi2d），订阅外部 ROI 虚线回显，Esc 清除。
 /// 视图状态以视口设备像素为单位；DIP ↔ 像素经 RenderScaling 换算。
 /// </summary>
-public sealed class Image2DView : UserControl, IDisposable
+public sealed class Image2DView : UserControl, IDisposable, IThemeAware
 {
-    private static readonly Brush Dim = new SolidColorBrush(Color.FromRgb(0x9D, 0x9D, 0x9D));
+    private static readonly Brush Dim = ThemeService.Current.AdaptiveBrush(Color.FromRgb(0x9D, 0x9D, 0x9D));
 
     private const string SelfId = "ui.image2d.view";
 
@@ -36,11 +37,11 @@ public sealed class Image2DView : UserControl, IDisposable
 
     // ROI 叠加层：自有 ROI（青色实线）+ 外部 ROI（洋红虚线）+ 框选橡皮筋 + 三维点高亮（洋红十字标）
     private readonly Canvas _overlay = new() { IsHitTestVisible = false };
-    private readonly Rectangle _roiRect = new() { IsVisible = false, StrokeThickness = 1.5, Stroke = new SolidColorBrush(Color.FromRgb(0x4F, 0xC3, 0xF7)) };
-    private readonly Rectangle _roiExtRect = new() { IsVisible = false, StrokeThickness = 1.5, Stroke = new SolidColorBrush(Color.FromRgb(0xFF, 0x26, 0xFF)), StrokeDashArray = new AvaloniaList<double> { 4, 2 } };
-    private readonly Rectangle _roiRubber = new() { IsVisible = false, StrokeThickness = 1, Stroke = new SolidColorBrush(Color.FromRgb(0x4F, 0xC3, 0xF7)), StrokeDashArray = new AvaloniaList<double> { 4, 2 } };
-    private readonly Line _markH = new() { IsVisible = false, StrokeThickness = 1.5, Stroke = new SolidColorBrush(Color.FromRgb(0xFF, 0x26, 0xFF)) };
-    private readonly Line _markV = new() { IsVisible = false, StrokeThickness = 1.5, Stroke = new SolidColorBrush(Color.FromRgb(0xFF, 0x26, 0xFF)) };
+    private readonly Rectangle _roiRect = new() { IsVisible = false, StrokeThickness = 1.5, Stroke = ThemeService.Current.AdaptiveBrush(Color.FromRgb(0x4F, 0xC3, 0xF7)) };
+    private readonly Rectangle _roiExtRect = new() { IsVisible = false, StrokeThickness = 1.5, Stroke = ThemeService.Current.AdaptiveBrush(Color.FromRgb(0xFF, 0x26, 0xFF)), StrokeDashArray = new AvaloniaList<double> { 4, 2 } };
+    private readonly Rectangle _roiRubber = new() { IsVisible = false, StrokeThickness = 1, Stroke = ThemeService.Current.AdaptiveBrush(Color.FromRgb(0x4F, 0xC3, 0xF7)), StrokeDashArray = new AvaloniaList<double> { 4, 2 } };
+    private readonly Line _markH = new() { IsVisible = false, StrokeThickness = 1.5, Stroke = ThemeService.Current.AdaptiveBrush(Color.FromRgb(0xFF, 0x26, 0xFF)) };
+    private readonly Line _markV = new() { IsVisible = false, StrokeThickness = 1.5, Stroke = ThemeService.Current.AdaptiveBrush(Color.FromRgb(0xFF, 0x26, 0xFF)) };
 
     private IDisposable? _busSub;
     private IDisposable? _busSubRoi;
@@ -71,7 +72,7 @@ public sealed class Image2DView : UserControl, IDisposable
     {
         _bus = bus;
         _ctx = ctx;
-        Background = new SolidColorBrush(Color.FromRgb(0x1E, 0x1E, 0x20));
+        Background = ThemeService.Current.AdaptiveBrush(Color.FromRgb(0x1E, 0x1E, 0x20));
         Focusable = true;
 
         var toolbar = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*,Auto"), Margin = new Thickness(8, 8, 8, 4) };
@@ -100,7 +101,7 @@ public sealed class Image2DView : UserControl, IDisposable
 
         _imageArea = new Border
         {
-            Background = new SolidColorBrush(Color.FromRgb(0x16, 0x16, 0x18)),
+            Background = ThemeService.Current.AdaptiveBrush(Color.FromRgb(0x16, 0x16, 0x18)),
             ClipToBounds = true,
             Child = new Grid { Children = { _image, _overlay } },
         };
@@ -431,6 +432,12 @@ public sealed class Image2DView : UserControl, IDisposable
 
     // ==================== 渲染呈现 ====================
 
+    /// <summary>主题切换：按新主题清屏色重绘（GL 走 ClearColor，软件回退重填背景）。</summary>
+    public void OnThemeChanged(AppTheme theme)
+    {
+        Render();
+    }
+
     private void Render()
     {
         if (!_hasImage || _vpW <= 0 || _vpH <= 0) return;
@@ -461,9 +468,11 @@ public sealed class Image2DView : UserControl, IDisposable
     private void SoftwareDraw()
     {
         var dst = _frame;
-        // 背景 #1E1E20 → BGRA
+        // 背景随主题：GL 清屏色（0~1 float）换算为 BGRA byte，与 GL 路径保持一致
+        var cc = ThemePalette.ClearColor(ThemeService.Current.Theme);
+        byte cb = (byte)Math.Round(cc.B * 255f), cg = (byte)Math.Round(cc.G * 255f), cr = (byte)Math.Round(cc.R * 255f);
         for (int i = 0; i < dst.Length; i += 4)
-        { dst[i] = 0x20; dst[i + 1] = 0x1E; dst[i + 2] = 0x1E; dst[i + 3] = 0xFF; }
+        { dst[i] = cb; dst[i + 1] = cg; dst[i + 2] = cr; dst[i + 3] = 0xFF; }
 
         if (_src is null) return;
         double s = _scale * _scaling;

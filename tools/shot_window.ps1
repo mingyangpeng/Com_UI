@@ -1,5 +1,5 @@
-﻿﻿# 锁屏可用的窗口截图（PrintWindow API，按 hwnd 离屏截取——CopyFromScreen 锁屏只拍到锁屏壁纸）
-# 用法：powershell -File tools/shot_window.ps1 -out shot3d → output/shot3d.png
+﻿# PrintWindow-based window capture (works on locked screen; CopyFromScreen only grabs the lock wallpaper)
+# Usage: powershell -File tools/shot_window.ps1 -out shot3d -> output/shot3d.png
 param([string]$out = "shot3d")
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
 Add-Type -AssemblyName System.Drawing

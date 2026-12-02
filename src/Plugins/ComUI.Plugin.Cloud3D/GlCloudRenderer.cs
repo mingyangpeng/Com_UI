@@ -9,6 +9,7 @@ using OpenTK.Mathematics;
 using OpenTK.Windowing.Common;
 using OpenTK.Windowing.Desktop;
 using OpenTK.Windowing.GraphicsLibraryFramework;
+using ComUI.Sdk.Ui;
 
 namespace ComUI.Plugin.Cloud3D;
 
@@ -263,7 +264,8 @@ public sealed class GlCloudRenderer : IDisposable
         GL.Enable(EnableCap.DepthTest);
         GL.DepthFunc(DepthFunction.Lequal);
         GL.Enable(EnableCap.ProgramPointSize);
-        GL.ClearColor(0.118f, 0.118f, 0.125f, 1f);
+        var cc = ThemePalette.ClearColor(ThemeService.Current.Theme);
+        GL.ClearColor(cc.R, cc.G, cc.B, 1f);
     }
 
 
@@ -547,6 +549,8 @@ public sealed class GlCloudRenderer : IDisposable
 
         GL.BindFramebuffer(FramebufferTarget.Framebuffer, _fbo);
         GL.Viewport(0, 0, vw, vh);
+        var cc = ThemePalette.ClearColor(ThemeService.Current.Theme);
+        GL.ClearColor(cc.R, cc.G, cc.B, 1f);
         GL.Clear(ClearBufferMask.ColorBufferBit | ClearBufferMask.DepthBufferBit);
 
         GL.UseProgram(_prog);

@@ -18,9 +18,9 @@ namespace ComUI.Host.Views;
 /// </summary>
 public sealed class PropertiesView : UserControl
 {
-    private static readonly Brush Dim = new SolidColorBrush(Color.FromRgb(0x98, 0x98, 0xA0));
-    private static readonly Brush Header = new SolidColorBrush(Color.FromRgb(0xF5, 0xF5, 0xF7));
-    private static readonly Brush Hairline = new SolidColorBrush(Color.FromArgb(0x18, 0xFF, 0xFF, 0xFF));
+    private static readonly Brush Dim = ThemeService.Current.AdaptiveBrush(Color.FromRgb(0x98, 0x98, 0xA0));
+    private static readonly Brush Header = ThemeService.Current.AdaptiveBrush(Color.FromRgb(0xF5, 0xF5, 0xF7));
+    private static readonly Brush Hairline = ThemeService.Current.AdaptiveBrush(Color.FromArgb(0x18, 0xFF, 0xFF, 0xFF));
 
     // —— 对象模式：算子详情 ——
     private readonly StackPanel _objectSection = new() { Spacing = 0, IsVisible = false };

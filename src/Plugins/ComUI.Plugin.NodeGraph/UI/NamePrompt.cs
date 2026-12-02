@@ -3,6 +3,7 @@ using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Layout;
 using Avalonia.Media;
+using ComUI.Sdk.Ui;
 
 namespace ComUI.Plugin.NodeGraph;
 
@@ -27,14 +28,14 @@ public static class NamePrompt
             {
                 Text = subtitle,
                 FontSize = 12,
-                Foreground = new SolidColorBrush(Color.FromRgb(0x9D, 0x9D, 0x9D)),
+                Foreground = ThemeService.Current.AdaptiveBrush(Color.FromRgb(0x9D, 0x9D, 0x9D)),
                 TextWrapping = TextWrapping.Wrap,
                 Margin = new Thickness(0, 4, 0, 0),
             });
         root.Children.Add(new Border
         {
             Height = 1,
-            Background = new SolidColorBrush(Color.FromArgb(0x26, 0xFF, 0xFF, 0xFF)),
+            Background = ThemeService.Current.AdaptiveBrush(Color.FromArgb(0x26, 0xFF, 0xFF, 0xFF)),
             Margin = new Thickness(0, 14, 0, 14),
         });
         root.Children.Add(tb);

@@ -1,3 +1,4 @@
+using ComUI.Sdk.Ui;
 using Avalonia.Media;
 
 namespace ComUI.Core;
@@ -29,10 +30,10 @@ public sealed class LogEntry
 
     public Brush LevelBrush => Level switch
     {
-        LogLevel.Debug => new SolidColorBrush(Color.FromRgb(0x9D, 0x9D, 0x9D)),
-        LogLevel.Info => new SolidColorBrush(Color.FromRgb(0x56, 0x9C, 0xD6)),
-        LogLevel.Warn => new SolidColorBrush(Color.FromRgb(0xE5, 0xC0, 0x7B)),
-        _ => new SolidColorBrush(Color.FromRgb(0xF1, 0x4C, 0x4C)),
+        LogLevel.Debug => ThemeService.Current.AdaptiveBrush(Color.FromRgb(0x9D, 0x9D, 0x9D)),
+        LogLevel.Info => ThemeService.Current.AdaptiveBrush(Color.FromRgb(0x56, 0x9C, 0xD6)),
+        LogLevel.Warn => ThemeService.Current.AdaptiveBrush(Color.FromRgb(0xE5, 0xC0, 0x7B)),
+        _ => ThemeService.Current.AdaptiveBrush(Color.FromRgb(0xF1, 0x4C, 0x4C)),
     };
 }
 

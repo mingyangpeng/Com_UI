@@ -5,6 +5,7 @@ using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Layout;
 using Avalonia.Media;
+using ComUI.Sdk.Ui;
 
 namespace ComUI.Plugin.Cloud3D;
 
@@ -24,7 +25,7 @@ public sealed class ToolParamResult
 /// </summary>
 public static class ToolParamDialog
 {
-    private static readonly Brush Dim = new SolidColorBrush(Color.FromRgb(0x9D, 0x9D, 0x9D));
+    private static readonly Brush Dim = ThemeService.Current.AdaptiveBrush(Color.FromRgb(0x9D, 0x9D, 0x9D));
 
     /// <param name="owner">宿主窗口</param>
     /// <param name="op">工具算子（标题/说明/参数声明）</param>
@@ -54,7 +55,7 @@ public static class ToolParamDialog
             });
         root.Children.Add(new Border
         {
-            Height = 1, Background = new SolidColorBrush(Color.FromArgb(0x26, 0xFF, 0xFF, 0xFF)),
+            Height = 1, Background = ThemeService.Current.AdaptiveBrush(Color.FromArgb(0x26, 0xFF, 0xFF, 0xFF)),
             Margin = new Thickness(0, 10, 0, 12),
         });
 
@@ -131,7 +132,7 @@ public static class ToolParamDialog
             MinWidth = 82,
             MinHeight = 28,
             CornerRadius = new CornerRadius(6),
-            Background = new SolidColorBrush(Color.FromRgb(0x0A, 0x84, 0xFF)),
+            Background = ThemeService.Current.AdaptiveBrush(Color.FromRgb(0x0A, 0x84, 0xFF)),
             Foreground = Brushes.White,
         };
         var cancel = new Button { Content = "取消", MinWidth = 82 };

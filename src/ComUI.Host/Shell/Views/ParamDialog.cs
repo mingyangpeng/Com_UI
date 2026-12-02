@@ -8,6 +8,7 @@ using Avalonia.Layout;
 using Avalonia.Media;
 using ComUI.Core;
 using ComUI.Sdk;
+using ComUI.Sdk.Ui;
 
 namespace ComUI.Host.Views;
 
@@ -33,7 +34,7 @@ public static class ParamDialog
                 Text = subtitle,
                 FontSize = 12,
                 TextWrapping = TextWrapping.Wrap,
-                Foreground = new SolidColorBrush(Color.FromRgb(0x9D, 0x9D, 0x9D)),
+                Foreground = ThemeService.Current.AdaptiveBrush(Color.FromRgb(0x9D, 0x9D, 0x9D)),
             });
         }
 

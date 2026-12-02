@@ -3,6 +3,7 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Media;
+using ComUI.Sdk.Ui;
 
 namespace ComUI.Sdk.Ui;
 
@@ -39,7 +40,7 @@ public static class InlineRename
             MinWidth = 120,
             MinHeight = 20,
             Padding = new Thickness(4, 0, 4, 0),
-            Background = new SolidColorBrush(Color.FromRgb(0x25, 0x25, 0x28)),
+            Background = ThemeService.Current.AdaptiveBrush(Color.FromRgb(0x25, 0x25, 0x28)),
         };
         box.KeyDown += (_, e) =>
         {

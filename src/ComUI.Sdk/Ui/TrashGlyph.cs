@@ -3,6 +3,7 @@ using Avalonia.Controls;
 using Avalonia.Controls.Shapes;
 using Avalonia.Layout;
 using Avalonia.Media;
+using ComUI.Sdk.Ui;
 
 namespace ComUI.Sdk.Ui;
 
@@ -32,7 +33,7 @@ public static class TrashGlyph
     };
 
     /// <summary>白色（深色主题上清晰、与文字同色）。</summary>
-    public static readonly IBrush DefaultBrush = new SolidColorBrush(Color.FromRgb(0xFF, 0xFF, 0xFF));
+    public static readonly IBrush DefaultBrush = ThemeService.Current.AdaptiveBrush(Color.FromRgb(0xFF, 0xFF, 0xFF));
 
     /// <summary>图标 + 文字横向组合（供带文字的删除按钮用）。</summary>
     public static Control WithText(string text, double size = 14, IBrush? brush = null)

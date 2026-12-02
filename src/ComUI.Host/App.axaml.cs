@@ -6,6 +6,7 @@ using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Markup.Xaml;
 using Avalonia.Threading;
 using ComUI.Host.Shell;
+using ComUI.Sdk.Ui;
 namespace ComUI.Host;
 
 public partial class App : Application
@@ -18,6 +19,38 @@ public partial class App : Application
     public override void Initialize()
     {
         AvaloniaXamlLoader.Load(this);
+        ThemeService.Current.Initialize();
+        InjectThemeResources();
+        ApplyThemeVariant(ThemeService.Current.Theme);
+        ThemeService.Current.ThemeChanged += t =>
+        {
+            ApplyThemeVariant(t);
+            if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
+                (desktop.MainWindow as Shell.MainWindow)?.OnThemeChanged();
+        };
+    }
+
+    /// <summary>
+    /// 把 App.axaml 里同名的 SolidColorBrush 资源替换为 ThemeService 单例 Brush，
+    /// 使所有 {DynamicResource Key} 在主题切换时原地刷新（无需重建控件）。
+    /// </summary>
+    private static void InjectThemeResources()
+    {
+        var res = Application.Current?.Resources;
+        if (res is null) return;
+        foreach (var key in ThemePalette.Keys)
+        {
+            var brush = ThemeService.Current.Brush(key);
+            res[key] = brush;
+        }
+    }
+
+    /// <summary>标准控件（TextBox/ComboBox/按钮等）随 FluentTheme 主题变体切换。</summary>
+    private void ApplyThemeVariant(AppTheme theme)
+    {
+        RequestedThemeVariant = theme == AppTheme.Dark
+            ? Avalonia.Styling.ThemeVariant.Dark
+            : Avalonia.Styling.ThemeVariant.Light;
     }
 
     public override void OnFrameworkInitializationCompleted()

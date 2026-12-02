@@ -2,6 +2,7 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Layout;
 using Avalonia.Media;
+using ComUI.Sdk.Ui;
 
 namespace ComUI.Host.Shell;
 
@@ -43,7 +44,7 @@ public partial class MainWindow
         var win = new Window
         {
             Title = title + " — ComUI",
-            Content = new Border { Background = new SolidColorBrush(Color.FromRgb(0x1E, 0x1E, 0x20)), Child = top },
+            Content = new Border { Background = ThemeService.Current.AdaptiveBrush(Color.FromRgb(0x1E, 0x1E, 0x20)), Child = top },
             Width = Math.Clamp(width ?? 940, 240, 3840),
             Height = Math.Clamp(height ?? 640, 180, 2160),
             WindowStartupLocation = WindowStartupLocation.Manual,

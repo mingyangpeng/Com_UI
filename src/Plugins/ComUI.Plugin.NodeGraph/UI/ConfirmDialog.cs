@@ -3,6 +3,7 @@ using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Layout;
 using Avalonia.Media;
+using ComUI.Sdk.Ui;
 
 namespace ComUI.Plugin.NodeGraph;
 
@@ -25,7 +26,7 @@ public static class ConfirmDialog
         {
             Text = message,
             FontSize = 12.5,
-            Foreground = new SolidColorBrush(Color.FromRgb(0xC8, 0xC8, 0xCE)),
+            Foreground = ThemeService.Current.AdaptiveBrush(Color.FromRgb(0xC8, 0xC8, 0xCE)),
             TextWrapping = TextWrapping.Wrap,
             MaxWidth = 340,
         };
@@ -43,7 +44,7 @@ public static class ConfirmDialog
         root.Children.Add(new TextBlock
         {
             Text = "", Height = 1,
-            Background = new SolidColorBrush(Color.FromArgb(0x26, 0xFF, 0xFF, 0xFF)),
+            Background = ThemeService.Current.AdaptiveBrush(Color.FromArgb(0x26, 0xFF, 0xFF, 0xFF)),
             Margin = new Thickness(0, 12, 0, 12),
         });
         root.Children.Add(msg);

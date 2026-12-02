@@ -3,6 +3,7 @@ using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Layout;
 using Avalonia.Media;
+using ComUI.Sdk.Ui;
 
 namespace ComUI.Sdk.Ui;
 
@@ -34,8 +35,8 @@ public sealed class CollapsibleSection : Border
     public CollapsibleSection(string title, Control content, bool expanded = true)
     {
         _expanded = expanded;
-        var subtle = new SolidColorBrush(Color.FromRgb(0x8E, 0x8E, 0x93));
-        var headColor = new SolidColorBrush(Color.FromRgb(0xE6, 0xE6, 0xEA));
+        var subtle = ThemeService.Current.AdaptiveBrush(Color.FromRgb(0x8E, 0x8E, 0x93));
+        var headColor = ThemeService.Current.AdaptiveBrush(Color.FromRgb(0xE6, 0xE6, 0xEA));
 
         _chevron = new TextBlock
         {
@@ -69,8 +70,8 @@ public sealed class CollapsibleSection : Border
         inner.Children.Add(head);
         inner.Children.Add(_contentHost);
 
-        Background = new SolidColorBrush(Color.FromRgb(0x2C, 0x2C, 0x31));
-        BorderBrush = new SolidColorBrush(Color.FromRgb(0x3A, 0x3A, 0x40));
+        Background = ThemeService.Current.AdaptiveBrush(Color.FromRgb(0x2C, 0x2C, 0x31));
+        BorderBrush = ThemeService.Current.AdaptiveBrush(Color.FromRgb(0x3A, 0x3A, 0x40));
         BorderThickness = new Thickness(1);
         CornerRadius = new CornerRadius(10);
         Margin = new Thickness(12, 0, 12, 8);

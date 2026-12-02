@@ -6,6 +6,7 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Layout;
 using Avalonia.Media;
+using ComUI.Sdk.Ui;
 
 namespace ComUI.Sdk.Ui;
 
@@ -50,8 +51,8 @@ public static class LockGlyph
         return canvas;
     }
 
-    public static readonly IBrush LockedBrush = new SolidColorBrush(Color.FromRgb(0xA0, 0xA0, 0xA8));
-    public static readonly IBrush UnlockedBrush = new SolidColorBrush(Color.FromRgb(0x7B, 0xC8, 0x86));
+    public static readonly IBrush LockedBrush = ThemeService.Current.AdaptiveBrush(Color.FromRgb(0xA0, 0xA0, 0xA8));
+    public static readonly IBrush UnlockedBrush = ThemeService.Current.AdaptiveBrush(Color.FromRgb(0x7B, 0xC8, 0x86));
 }
 
 /// <summary>文件锁定状态的持久化约定：算法等文件型 JSON 顶层 <c>"Locked": true/false</c> 字段（缺省 = 未锁定）。

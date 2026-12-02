@@ -9,6 +9,7 @@ using Avalonia.Layout;
 using Avalonia.Media;
 using ComUI.Core;
 using ComUI.Sdk;
+using ComUI.Sdk.Ui;
 
 namespace ComUI.Host.Views;
 
@@ -24,8 +25,8 @@ public sealed class PluginListSidebar : UserControl
 
     private sealed record RowEntry(string PluginId, Border Row, UiPluginRecord Plugin, PanelDescriptor Panel);
 
-    private static readonly IBrush RowTextBrush = new SolidColorBrush(Color.FromRgb(0xCF, 0xCF, 0xD4));
-    private static readonly IBrush RowHoverBrush = new SolidColorBrush(Color.FromRgb(0x2E, 0x2E, 0x33));
+    private static readonly IBrush RowTextBrush = ThemeService.Current.AdaptiveBrush(Color.FromRgb(0xCF, 0xCF, 0xD4));
+    private static readonly IBrush RowHoverBrush = ThemeService.Current.AdaptiveBrush(Color.FromRgb(0x2E, 0x2E, 0x33));
 
     private readonly Action<UiPluginRecord, PanelDescriptor> _onOpen;
     private readonly StackPanel _root = new() { Margin = new Thickness(8, 10), Spacing = 2 };
@@ -33,7 +34,7 @@ public sealed class PluginListSidebar : UserControl
     private readonly List<RowEntry> _rows = new();         // 行注册表（视觉顺序；命中/点击/拖拽共用）
     private readonly Border _dropLine = new()              // 拖拽落点指示（目标行上/下缘的蓝色横线）
     {
-        Background = new SolidColorBrush(Color.FromRgb(0x0A, 0x84, 0xFF)),
+        Background = ThemeService.Current.AdaptiveBrush(Color.FromRgb(0x0A, 0x84, 0xFF)),
         Height = 2,
         CornerRadius = new CornerRadius(1),
         HorizontalAlignment = HorizontalAlignment.Left,
@@ -58,7 +59,7 @@ public sealed class PluginListSidebar : UserControl
                     if (!string.IsNullOrWhiteSpace(id)) _order.Add(id);
         }
         catch { }   // 顺序文件损坏=回退注册顺序
-        Background = new SolidColorBrush(Color.FromRgb(0x23, 0x23, 0x26));
+        Background = ThemeService.Current.AdaptiveBrush(Color.FromRgb(0x23, 0x23, 0x26));
         Content = new Grid
         {
             Children =
@@ -156,7 +157,7 @@ public sealed class PluginListSidebar : UserControl
             {
                 Text = $"{plugin.Name}  v{plugin.Version}",
                 FontSize = 11.5,
-                Foreground = new SolidColorBrush(Color.FromRgb(0x8A, 0x8A, 0x92)),
+                Foreground = ThemeService.Current.AdaptiveBrush(Color.FromRgb(0x8A, 0x8A, 0x92)),
                 Margin = new Thickness(6, 10, 0, 4),
             });
 
@@ -237,7 +238,7 @@ public sealed class PluginListSidebar : UserControl
         Text = text,
         FontSize = 12,
         LineHeight = 19,
-        Foreground = new SolidColorBrush(Color.FromRgb(0x77, 0x77, 0x7F)),
+        Foreground = ThemeService.Current.AdaptiveBrush(Color.FromRgb(0x77, 0x77, 0x7F)),
         Margin = new Thickness(8, 16, 8, 0),
         TextWrapping = TextWrapping.Wrap,
     };

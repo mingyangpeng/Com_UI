@@ -4,6 +4,7 @@ using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Layout;
 using Avalonia.Media;
+using ComUI.Sdk.Ui;
 
 namespace ComUI.Plugin.NodeGraph;
 
@@ -51,13 +52,13 @@ public static class GroupPickerDialog
         root.Children.Add(new TextBlock
         {
             Text = "", Height = 1,
-            Background = new SolidColorBrush(Color.FromArgb(0x26, 0xFF, 0xFF, 0xFF)),
+            Background = ThemeService.Current.AdaptiveBrush(Color.FromArgb(0x26, 0xFF, 0xFF, 0xFF)),
             Margin = new Thickness(0, 12, 0, 12),
         });
         root.Children.Add(new TextBlock
         {
             Text = "这个算子将显示在算子库的哪个栏目下（可直接输入新栏目名）",
-            FontSize = 12, Foreground = new SolidColorBrush(Color.FromRgb(0x9D, 0x9D, 0x9D)),
+            FontSize = 12, Foreground = ThemeService.Current.AdaptiveBrush(Color.FromRgb(0x9D, 0x9D, 0x9D)),
             TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 8),
         });
         root.Children.Add(combo);

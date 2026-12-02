@@ -6,6 +6,7 @@ using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Threading;
 using ComUI.Sdk;
+using ComUI.Sdk.Ui;
 
 namespace ComUI.Plugin.Table;
 
@@ -49,15 +50,15 @@ public sealed class TableView : UserControl, IDisposable
         {
             Text = "表格类显示示例：结构化数据、列排序、行选择",
             VerticalAlignment = VerticalAlignment.Center,
-            Foreground = new SolidColorBrush(Color.FromRgb(0x77, 0x77, 0x7C)),
+            Foreground = ThemeService.Current.AdaptiveBrush(Color.FromRgb(0x77, 0x77, 0x7C)),
             FontSize = 11,
             Margin = new Thickness(14, 0, 0, 0),
         });
 
         var toolbarBorder = new Border
         {
-            Background = new SolidColorBrush(Color.FromRgb(0x25, 0x25, 0x26)),
-            BorderBrush = new SolidColorBrush(Color.FromRgb(0x3E, 0x3E, 0x42)),
+            Background = ThemeService.Current.AdaptiveBrush(Color.FromRgb(0x25, 0x25, 0x26)),
+            BorderBrush = ThemeService.Current.AdaptiveBrush(Color.FromRgb(0x3E, 0x3E, 0x42)),
             BorderThickness = new Thickness(0, 0, 0, 1),
             Padding = new Thickness(10, 7, 10, 7),
             Child = toolbar,

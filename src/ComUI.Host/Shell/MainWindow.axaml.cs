@@ -11,6 +11,7 @@ using ComUI.Core;
 using ComUI.Core.Split;
 using ComUI.Sdk;
 using ComUI.Host.Views;
+using ComUI.Sdk.Ui;
 
 namespace ComUI.Host.Shell;
 
@@ -46,6 +47,7 @@ public partial class MainWindow : Window
     private readonly PropertiesView _propsView = new();
     private PluginListSidebar _pluginList = null!;
     private AlgoSidebar _algoList = null!;
+    private SettingsView _settings = null!;
 
     private readonly Dictionary<string, Control> _panelViews = new();   // 面板视图缓存
     private readonly StackPanel _activityBar;
@@ -99,6 +101,7 @@ public partial class MainWindow : Window
 
         _pluginList = new PluginListSidebar((_, panel) => ShowPanel(panel));
         _algoList = new AlgoSidebar(_bus);
+        _settings = new SettingsView();
         _algoList.LogMessage = m => _log.Info(m);   // 侧边栏文件操作（复制/粘贴）日志
 
         _propsView.CollapseRequested += () => SetPropsCollapsed(true);
@@ -220,11 +223,21 @@ public partial class MainWindow : Window
 
     /// <summary>活动栏条目：视图型（切换侧边栏内容）或开关型（显隐属性/日志）。
     /// PanelId：视图型条目对应的插件面板 Id（Tool 面板从面板列表点击时用它找回条目）。</summary>
+    /// <summary>主题切换回调：控件色由 ThemeService 单例 Brush 自动刷新，此处仅处理需显式刷新的渲染面。</summary>
+    public void OnThemeChanged()
+    {
+        foreach (var view in _panelViews.Values)
+            (view as ComUI.Sdk.Ui.IThemeAware)?.OnThemeChanged(ComUI.Sdk.Ui.ThemeService.Current.Theme);
+    }
+
     private sealed record ActivityEntry(string Icon, string Title, Func<Control>? View, Action? Toggle, string? PanelId = null);
 
     private void BuildActivityBar()
     {
-        _activeSidebar = null;   // 重载后旧条目引用全失效——复位避免"再次点击=收起"误折叠侧边栏
+        // 重载后旧条目引用全失效，但按 Title 找回同名新条目即可恢复用户当前所在页
+        // （设置在 _settings 单例里，不随插件重载重建，切走再切回不应丢）。
+        var activeTitle = _activeSidebar?.Title;
+        _activeSidebar = null;
 
         _activityBar.Children.Clear();
         _activityButtons.Clear();
@@ -252,7 +265,8 @@ public partial class MainWindow : Window
             }
         }
 
-        _activityEntries.Add(new ActivityEntry("⚙", "属性", null, () => SetPropsCollapsed(!_propsCollapsed)));
+        _activityEntries.Add(new ActivityEntry("⚙", "设置", () => _settings, null));
+        _activityEntries.Add(new ActivityEntry("🎛", "属性", null, () => SetPropsCollapsed(!_propsCollapsed)));
         _activityEntries.Add(new ActivityEntry("🧾", "日志", null, () => SetLogCollapsed(!_logCollapsed)));
 
         foreach (var entry in _activityEntries)
@@ -277,8 +291,9 @@ public partial class MainWindow : Window
             _activityBar.Children.Add(btn);
         }
 
-        // 默认：显示面板侧边栏
-        OnActivityClick(_activityEntries[0]);
+        // 恢复重载前所在页；首次启动（无记录）默认面板侧边栏
+        var restored = activeTitle is null ? null : _activityEntries.FirstOrDefault(a => a.Title == activeTitle);
+        OnActivityClick(restored ?? _activityEntries[0]);
     }
 
     private void OnActivityClick(ActivityEntry entry)
@@ -350,8 +365,8 @@ public partial class MainWindow : Window
                     _ => false,
                 };
             // 深色活动栏上 Foreground 置 null 会落到近黑默认前景（图标不可见），必须显式给色
-            btn.Background = active ? new SolidColorBrush(Color.FromRgb(0x0A, 0x84, 0xFF)) : null;
-            btn.Foreground = active ? Brushes.White : new SolidColorBrush(Color.FromRgb(0x86, 0x86, 0x90));
+            btn.Background = active ? ThemeService.Current.AdaptiveBrush(Color.FromRgb(0x0A, 0x84, 0xFF)) : null;
+            btn.Foreground = active ? Brushes.White : ThemeService.Current.AdaptiveBrush(Color.FromRgb(0x86, 0x86, 0x90));
         }
     }
 
@@ -371,7 +386,7 @@ public partial class MainWindow : Window
             view = new TextBlock
             {
                 Text = $"面板创建失败：{ex.Message}",
-                Foreground = new SolidColorBrush(Color.FromRgb(0xF1, 0x4C, 0x4C)),
+                Foreground = ThemeService.Current.AdaptiveBrush(Color.FromRgb(0xF1, 0x4C, 0x4C)),
                 Margin = new Thickness(20),
             };
         }
@@ -456,6 +471,13 @@ public partial class MainWindow : Window
     }
 
     // ==================== 菜单 ====================
+
+    /// <summary>视图菜单「设置」：与活动栏 ⚙ 同语义——切到设置侧边栏（已激活则收起）。</summary>
+    private void OpenSettings_Click(object? sender, RoutedEventArgs e)
+    {
+        var entry = _activityEntries.FirstOrDefault(a => a.Title == "设置");
+        if (entry is not null) OnActivityClick(entry);
+    }
 
     private void TogglePanelMenu_Click(object? sender, RoutedEventArgs e) => SetSidebarCollapsed(!_sidebarCollapsed);
     private void TogglePropsMenu_Click(object? sender, RoutedEventArgs e) => SetPropsCollapsed(!_propsCollapsed);

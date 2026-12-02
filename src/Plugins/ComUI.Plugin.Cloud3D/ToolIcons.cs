@@ -4,6 +4,7 @@ using Avalonia.Controls;
 using Avalonia.Controls.Shapes;
 using Avalonia.Layout;
 using Avalonia.Media;
+using ComUI.Sdk.Ui;
 
 namespace ComUI.Plugin.Cloud3D;
 
@@ -13,7 +14,7 @@ namespace ComUI.Plugin.Cloud3D;
 /// </summary>
 public static class ToolIcons
 {
-    private static readonly Brush Ink = new SolidColorBrush(Color.FromRgb(0xE8, 0xE8, 0xEA));
+    private static readonly Brush Ink = ThemeService.Current.AdaptiveBrush(Color.FromRgb(0xE8, 0xE8, 0xEA));
 
     /// <summary>按 key 生成图标控件（Viewbox 统一缩放到 size）。</summary>
     public static Control Make(string key, double size = 14)

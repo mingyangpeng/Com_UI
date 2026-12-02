@@ -3,6 +3,7 @@ using OpenTK.Graphics.OpenGL4;
 using OpenTK.Mathematics;
 using OpenTK.Windowing.Common;
 using OpenTK.Windowing.Desktop;
+using ComUI.Sdk.Ui;
 
 namespace ComUI.Plugin.Image2D;
 
@@ -100,7 +101,8 @@ public sealed class GlImageRenderer : IDisposable
 
         GL.BindFramebuffer(FramebufferTarget.Framebuffer, _fbo);
         GL.Viewport(0, 0, vw, vh);
-        GL.ClearColor(0.118f, 0.118f, 0.125f, 1f);   // #1E1E20
+        var cc = ThemePalette.ClearColor(ThemeService.Current.Theme);
+        GL.ClearColor(cc.R, cc.G, cc.B, 1f);
         GL.Clear(ClearBufferMask.ColorBufferBit);
 
         float x0 = (float)ox, y0 = (float)oy;

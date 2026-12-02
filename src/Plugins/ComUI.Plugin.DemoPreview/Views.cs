@@ -7,6 +7,7 @@ using Avalonia.Media;
 using Avalonia.Media.Imaging;
 using Avalonia.Threading;
 using ComUI.Sdk;
+using ComUI.Sdk.Ui;
 
 namespace ComUI.Plugin.DemoPreview;
 
@@ -17,10 +18,10 @@ namespace ComUI.Plugin.DemoPreview;
 /// </summary>
 public sealed class BusMonitorView : UserControl, IDisposable
 {
-    private static readonly Brush Dim = new SolidColorBrush(Color.FromRgb(0x9D, 0x9D, 0x9D));
-    private static readonly Brush Hint = new SolidColorBrush(Color.FromRgb(0x77, 0x77, 0x7C));
-    private static readonly Brush SelBg = new SolidColorBrush(Color.FromRgb(0x2F, 0x2F, 0x33));
-    private static readonly Brush Accent = new SolidColorBrush(Color.FromRgb(0x4F, 0xC3, 0xF7));
+    private static readonly Brush Dim = ThemeService.Current.AdaptiveBrush(Color.FromRgb(0x9D, 0x9D, 0x9D));
+    private static readonly Brush Hint = ThemeService.Current.AdaptiveBrush(Color.FromRgb(0x77, 0x77, 0x7C));
+    private static readonly Brush SelBg = ThemeService.Current.AdaptiveBrush(Color.FromRgb(0x2F, 0x2F, 0x33));
+    private static readonly Brush Accent = ThemeService.Current.AdaptiveBrush(Color.FromRgb(0x4F, 0xC3, 0xF7));
 
     private sealed class Frame
     {
@@ -42,7 +43,7 @@ public sealed class BusMonitorView : UserControl, IDisposable
     public BusMonitorView(IBus bus)
     {
         _bus = bus;
-        Background = new SolidColorBrush(Color.FromRgb(0x1E, 0x1E, 0x20));
+        Background = ThemeService.Current.AdaptiveBrush(Color.FromRgb(0x1E, 0x1E, 0x20));
 
         // 工具条
         var title = new TextBlock
@@ -83,7 +84,7 @@ public sealed class BusMonitorView : UserControl, IDisposable
         grid.Children.Add(header);
         scroll.SetValue(Grid.RowProperty, 2);
         grid.Children.Add(scroll);
-        var sep = new Border { Height = 1, Background = new SolidColorBrush(Color.FromRgb(0x33, 0x33, 0x38)), Margin = new Thickness(8, 4, 8, 0) };
+        var sep = new Border { Height = 1, Background = ThemeService.Current.AdaptiveBrush(Color.FromRgb(0x33, 0x33, 0x38)), Margin = new Thickness(8, 4, 8, 0) };
         sep.SetValue(Grid.RowProperty, 3);
         grid.Children.Add(sep);
         detailScroll.SetValue(Grid.RowProperty, 4);

@@ -110,7 +110,7 @@ public sealed class NodeEditorView : UserControl, IDisposable, IPanelParamsProvi
     /// <summary>卡片参数显示刷新回调：(节点Id, 参数名) → 设置卡片编辑器显示。右侧属性面板编辑时调用。</summary>
     private readonly Dictionary<(string NodeId, string Param), Action<string>> _paramRefreshers = new();
 
-    private static readonly IBrush RunActiveBrush = new SolidColorBrush(Color.FromRgb(0x2E, 0x8B, 0x3E));
+    private static readonly IBrush RunActiveBrush = ThemeService.Current.AdaptiveBrush(Color.FromRgb(0x2E, 0x8B, 0x3E));
     private const long MinRunVisibleMs = 600;   // 运行态最短可见时长（瞬间完成的流水线也保持反馈）
 
     /// <summary>算法保存成功后触发（文件名, 完整路径）—— 算子库据此新增"算法"条目并即时注册子流程算子。</summary>
@@ -125,8 +125,8 @@ public sealed class NodeEditorView : UserControl, IDisposable, IPanelParamsProvi
     private CancellationTokenSource? _runCts;
     private bool _fitViewPending;   // 打开流水线后待适配视野：视口布局就绪时执行一次
 
-    private static readonly Brush Hairline = new SolidColorBrush(Color.FromArgb(0x26, 0xFF, 0xFF, 0xFF));
-    private static readonly Brush DimText = new SolidColorBrush(Color.FromRgb(0x9D, 0x9D, 0x9D));
+    private static readonly Brush Hairline = ThemeService.Current.AdaptiveBrush(Color.FromArgb(0x26, 0xFF, 0xFF, 0xFF));
+    private static readonly Brush DimText = ThemeService.Current.AdaptiveBrush(Color.FromRgb(0x9D, 0x9D, 0x9D));
 
     public NodeEditorView(IBus bus, Action<string> log)
     {
@@ -152,7 +152,7 @@ public sealed class NodeEditorView : UserControl, IDisposable, IPanelParamsProvi
 
         _editor = new Border
         {
-            Background = new SolidColorBrush(Color.FromRgb(0x14, 0x14, 0x19)),
+            Background = ThemeService.Current.AdaptiveBrush(Color.FromRgb(0x14, 0x14, 0x19)),
             Child = _world,
             ClipToBounds = true,
             Focusable = true,   // 点画布即聚焦：Ctrl+S 等快捷键可达本视图
@@ -469,8 +469,8 @@ public sealed class NodeEditorView : UserControl, IDisposable, IPanelParamsProvi
 
         return new Border
         {
-            Background = new SolidColorBrush(Color.FromRgb(0x23, 0x23, 0x26)),
-            BorderBrush = new SolidColorBrush(Color.FromRgb(0x31, 0x31, 0x35)),
+            Background = ThemeService.Current.AdaptiveBrush(Color.FromRgb(0x23, 0x23, 0x26)),
+            BorderBrush = ThemeService.Current.AdaptiveBrush(Color.FromRgb(0x31, 0x31, 0x35)),
             BorderThickness = new Thickness(0, 0, 0, 1),
             Padding = new Thickness(12, 8, 12, 8),
             Child = bar,
@@ -781,11 +781,11 @@ public sealed class NodeEditorView : UserControl, IDisposable, IPanelParamsProvi
                 bool marquee = _mode == DragMode.Marquee;
                 _rubberBand = new Rectangle
                 {
-                    Stroke = new SolidColorBrush(marquee
+                    Stroke = ThemeService.Current.AdaptiveBrush(marquee
                         ? Color.FromRgb(0x0A, 0x84, 0xFF) : Color.FromRgb(0x7F, 0x77, 0xDD)),
                     StrokeThickness = 1.5,
                     StrokeDashArray = marquee ? null : new AvaloniaList<double> { 5, 3 },
-                    Fill = new SolidColorBrush(marquee
+                    Fill = ThemeService.Current.AdaptiveBrush(marquee
                         ? Color.FromArgb(0x20, 0x0A, 0x84, 0xFF) : Color.FromArgb(0x18, 0x7F, 0x77, 0xDD)),
                     IsHitTestVisible = false,
                 };
@@ -1010,9 +1010,9 @@ public sealed class NodeEditorView : UserControl, IDisposable, IPanelParamsProvi
     {
         var headerBrush = def.Category switch
         {
-            "源" => new SolidColorBrush(Color.FromRgb(0x2F, 0x6B, 0x3A)),
-            "输出" => new SolidColorBrush(Color.FromRgb(0x8A, 0x5A, 0x1F)),
-            _ => new SolidColorBrush(Color.FromRgb(0x15, 0x5A, 0x8A)),
+            "源" => ThemeService.Current.AdaptiveBrush(Color.FromRgb(0x2F, 0x6B, 0x3A)),
+            "输出" => ThemeService.Current.AdaptiveBrush(Color.FromRgb(0x8A, 0x5A, 0x1F)),
+            _ => ThemeService.Current.AdaptiveBrush(Color.FromRgb(0x15, 0x5A, 0x8A)),
         };
 
         var header = new Border
@@ -1110,7 +1110,7 @@ public sealed class NodeEditorView : UserControl, IDisposable, IPanelParamsProvi
             var nameLabel = new TextBlock
             {
                 Text = "名字", FontSize = 11,
-                Foreground = new SolidColorBrush(Color.FromRgb(0x9D, 0x9D, 0x9D)),
+                Foreground = ThemeService.Current.AdaptiveBrush(Color.FromRgb(0x9D, 0x9D, 0x9D)),
                 VerticalAlignment = VerticalAlignment.Center,
                 MinWidth = 44, Margin = new Thickness(0, 0, 6, 0),   // CJK 度量偏小（BUG-050）
             };
@@ -1123,7 +1123,7 @@ public sealed class NodeEditorView : UserControl, IDisposable, IPanelParamsProvi
             // 内嵌输出预览（draw 卡片）：2D=缩略图；3D=迷你交互视图（Sdk 预览契约）
             var previewBorder = new Border
             {
-                Background = new SolidColorBrush(Color.FromRgb(0x14, 0x14, 0x19)),
+                Background = ThemeService.Current.AdaptiveBrush(Color.FromRgb(0x14, 0x14, 0x19)),
                 CornerRadius = new CornerRadius(3),
                 IsVisible = false,
             };
@@ -1134,7 +1134,7 @@ public sealed class NodeEditorView : UserControl, IDisposable, IPanelParamsProvi
                 slot.Cloud = null;
                 previewBorder.Child = new TextBlock
                 {
-                    Text = "等待点云输入…", FontSize = 11, Foreground = Brushes.DimGray,
+                    Text = "等待点云输入…", FontSize = 11, Foreground = ThemeService.Current.Brush(ThemePalette.Text),
                     HorizontalAlignment = HorizontalAlignment.Center,
                     VerticalAlignment = VerticalAlignment.Center,
                 };
@@ -1197,7 +1197,7 @@ public sealed class NodeEditorView : UserControl, IDisposable, IPanelParamsProvi
                     new TextBlock
                     {
                         Text = p.Label, FontSize = 11,
-                        Foreground = new SolidColorBrush(Color.FromRgb(0x9D, 0x9D, 0x9D)),
+                        Foreground = ThemeService.Current.AdaptiveBrush(Color.FromRgb(0x9D, 0x9D, 0x9D)),
                         VerticalAlignment = VerticalAlignment.Center,
                         // 中文字符度量宽度偏小（"主题"实测 19px、渲染需 22px）会裁掉末字右侧，
                         // 保留 4 汉字宽度 + 6px 间距，编辑框也随列对齐
@@ -1219,8 +1219,8 @@ public sealed class NodeEditorView : UserControl, IDisposable, IPanelParamsProvi
         var card = new Border
         {
             Width = node.Width ?? AutoCardWidth(def),   // 角把手拉伸；未拉伸时按参数数量自动定宽（高度恒为内容自适应）
-            Background = new SolidColorBrush(Color.FromRgb(0x26, 0x26, 0x29)),
-            BorderBrush = new SolidColorBrush(Color.FromRgb(0x3F, 0x3F, 0x44)),
+            Background = ThemeService.Current.AdaptiveBrush(Color.FromRgb(0x26, 0x26, 0x29)),
+            BorderBrush = ThemeService.Current.AdaptiveBrush(Color.FromRgb(0x3F, 0x3F, 0x44)),
             BorderThickness = new Thickness(1),
             CornerRadius = new CornerRadius(6),
             ClipToBounds = false,
@@ -1241,7 +1241,7 @@ public sealed class NodeEditorView : UserControl, IDisposable, IPanelParamsProvi
             Child = new TextBlock
             {
                 Text = "◢", FontSize = 9,
-                Foreground = new SolidColorBrush(Color.FromRgb(0x6E, 0x6E, 0x76)),
+                Foreground = ThemeService.Current.AdaptiveBrush(Color.FromRgb(0x6E, 0x6E, 0x76)),
                 HorizontalAlignment = HorizontalAlignment.Center,
                 VerticalAlignment = VerticalAlignment.Center,
             },
@@ -1317,7 +1317,7 @@ public sealed class NodeEditorView : UserControl, IDisposable, IPanelParamsProvi
             Width = PortD,
             Height = PortD,
             Fill = EdgeGeometryController.PortBrush(port.Type),
-            Stroke = new SolidColorBrush(Color.FromRgb(0x14, 0x14, 0x19)),
+            Stroke = ThemeService.Current.AdaptiveBrush(Color.FromRgb(0x14, 0x14, 0x19)),
             StrokeThickness = 2,
             VerticalAlignment = VerticalAlignment.Center,
             Cursor = new Cursor(StandardCursorType.Hand),
@@ -1588,18 +1588,18 @@ public sealed class NodeEditorView : UserControl, IDisposable, IPanelParamsProvi
     {
         if (_selectedNode == nodeId && _selectedNodes.Count == 0) return;
         if (_selectedNode is { } prev && _cards.TryGetValue(prev, out var prevCard))
-            prevCard.BorderBrush = new SolidColorBrush(Color.FromRgb(0x3F, 0x3F, 0x44));
+            prevCard.BorderBrush = ThemeService.Current.AdaptiveBrush(Color.FromRgb(0x3F, 0x3F, 0x44));
         _selectedNode = nodeId;
         // 单选卡片即取消框选多选，并清掉多选残留高亮
         if (_selectedNodes.Count > 0)
         {
             foreach (var id in _selectedNodes)
                 if (_cards.TryGetValue(id, out var mc) && id != nodeId)
-                    mc.BorderBrush = new SolidColorBrush(Color.FromRgb(0x3F, 0x3F, 0x44));
+                    mc.BorderBrush = ThemeService.Current.AdaptiveBrush(Color.FromRgb(0x3F, 0x3F, 0x44));
             _selectedNodes.Clear();
         }
         if (nodeId is { } selId && _cards.TryGetValue(selId, out var card))
-            card.BorderBrush = new SolidColorBrush(Color.FromRgb(0x0A, 0x84, 0xFF));
+            card.BorderBrush = ThemeService.Current.AdaptiveBrush(Color.FromRgb(0x0A, 0x84, 0xFF));
         RefreshNodeProps();   // 兼容旧的 IPanelParamsProvider 路径（宿主持有本控件实例时原地刷新）
         PushNodeToProps();    // 统一通道：与算子库共用 PropsShow 总线，确保属性栏一定显示当前节点
     }
@@ -1628,11 +1628,11 @@ public sealed class NodeEditorView : UserControl, IDisposable, IPanelParamsProvi
         {
             _selectedNodes.Add(n.Id);
             if (_cards.TryGetValue(n.Id, out var c))
-                c.BorderBrush = new SolidColorBrush(Color.FromRgb(0x0A, 0x84, 0xFF));
+                c.BorderBrush = ThemeService.Current.AdaptiveBrush(Color.FromRgb(0x0A, 0x84, 0xFF));
         }
         // 主选中设为首节点属性面板可见；多选高亮不被 SelectCard 的早退清掉（直接赋值 + Push）
         if (_selectedNode is { } old && _cards.TryGetValue(old, out var oc) && !_selectedNodes.Contains(old))
-            oc.BorderBrush = new SolidColorBrush(Color.FromRgb(0x3F, 0x3F, 0x44));
+            oc.BorderBrush = ThemeService.Current.AdaptiveBrush(Color.FromRgb(0x3F, 0x3F, 0x44));
         _selectedNode = hits[0].Id;
         RefreshNodeProps();
         PushNodeToProps();
@@ -1645,7 +1645,7 @@ public sealed class NodeEditorView : UserControl, IDisposable, IPanelParamsProvi
         if (_selectedNodes.Count == 0) return;
         foreach (var id in _selectedNodes)
             if (_cards.TryGetValue(id, out var c) && id != _selectedNode)
-                c.BorderBrush = new SolidColorBrush(Color.FromRgb(0x3F, 0x3F, 0x44));
+                c.BorderBrush = ThemeService.Current.AdaptiveBrush(Color.FromRgb(0x3F, 0x3F, 0x44));
         _selectedNodes.Clear();
     }
 
@@ -1657,11 +1657,11 @@ public sealed class NodeEditorView : UserControl, IDisposable, IPanelParamsProvi
         foreach (var id in list)
         {
             _selectedNodes.Add(id);
-            _cards[id].BorderBrush = new SolidColorBrush(Color.FromRgb(0x0A, 0x84, 0xFF));
+            _cards[id].BorderBrush = ThemeService.Current.AdaptiveBrush(Color.FromRgb(0x0A, 0x84, 0xFF));
         }
         if (list.Count == 0) return;
         if (_selectedNode is { } old && _cards.TryGetValue(old, out var oc) && !_selectedNodes.Contains(old))
-            oc.BorderBrush = new SolidColorBrush(Color.FromRgb(0x3F, 0x3F, 0x44));
+            oc.BorderBrush = ThemeService.Current.AdaptiveBrush(Color.FromRgb(0x3F, 0x3F, 0x44));
         _selectedNode = list[0];
         RefreshNodeProps();
         PushNodeToProps();
@@ -1676,11 +1676,11 @@ public sealed class NodeEditorView : UserControl, IDisposable, IPanelParamsProvi
         {
             _selectedNodes.Add(n.Id);
             if (_cards.TryGetValue(n.Id, out var c))
-                c.BorderBrush = new SolidColorBrush(Color.FromRgb(0x0A, 0x84, 0xFF));
+                c.BorderBrush = ThemeService.Current.AdaptiveBrush(Color.FromRgb(0x0A, 0x84, 0xFF));
         }
         if (all.Count == 0) return;
         if (_selectedNode is { } old && _cards.TryGetValue(old, out var oc) && !_selectedNodes.Contains(old))
-            oc.BorderBrush = new SolidColorBrush(Color.FromRgb(0x3F, 0x3F, 0x44));
+            oc.BorderBrush = ThemeService.Current.AdaptiveBrush(Color.FromRgb(0x3F, 0x3F, 0x44));
         _selectedNode = all[0].Id;
         RefreshNodeProps();
         PushNodeToProps();
@@ -1839,7 +1839,7 @@ public sealed class NodeEditorView : UserControl, IDisposable, IPanelParamsProvi
         if (node.Status == NodeStatus.Error && !string.IsNullOrEmpty(node.Error))
         {
             _nodePropsStatus.Text = "⚠ " + node.Error;
-            _nodePropsStatus.Foreground = new SolidColorBrush(Color.FromRgb(0xF1, 0x4C, 0x4C));
+            _nodePropsStatus.Foreground = ThemeService.Current.AdaptiveBrush(Color.FromRgb(0xF1, 0x4C, 0x4C));
             _nodePropsStatus.IsVisible = true;
         }
         else _nodePropsStatus.IsVisible = false;
@@ -1971,7 +1971,7 @@ public sealed class NodeEditorView : UserControl, IDisposable, IPanelParamsProvi
     /// <summary>框选/拖拽后自动持久化作用域（委托 NodeScopeController，锚点别名）。</summary>
     private void SaveScopeConfig() => _scopes.SaveScopeConfig();
 
-    private static readonly IBrush IdleBrush = new SolidColorBrush(Color.FromRgb(0x77, 0x77, 0x7C));
+    private static readonly IBrush IdleBrush = ThemeService.Current.AdaptiveBrush(Color.FromRgb(0x77, 0x77, 0x7C));
 
     // ==================== 运行 ====================
 
@@ -2036,9 +2036,9 @@ public sealed class NodeEditorView : UserControl, IDisposable, IPanelParamsProvi
             if (!_dots.TryGetValue(node.Id, out var dot)) return;
             dot.Fill = status switch
             {
-                NodeStatus.Running => new SolidColorBrush(Color.FromRgb(0xE5, 0xC0, 0x7B)),
-                NodeStatus.Done => new SolidColorBrush(Color.FromRgb(0x89, 0xD1, 0x85)),
-                NodeStatus.Error => new SolidColorBrush(Color.FromRgb(0xF1, 0x4C, 0x4C)),
+                NodeStatus.Running => ThemeService.Current.AdaptiveBrush(Color.FromRgb(0xE5, 0xC0, 0x7B)),
+                NodeStatus.Done => ThemeService.Current.AdaptiveBrush(Color.FromRgb(0x89, 0xD1, 0x85)),
+                NodeStatus.Error => ThemeService.Current.AdaptiveBrush(Color.FromRgb(0xF1, 0x4C, 0x4C)),
                 _ => IdleBrush,
             };
             ToolTip.SetTip(dot, status switch

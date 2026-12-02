@@ -9,6 +9,7 @@ using Avalonia.Layout;
 using Avalonia.Media;
 using ComUI.Sdk;
 using ComUI.Plugin.Cloud3D.Workbench;
+using ComUI.Sdk.Ui;
 
 namespace ComUI.Plugin.Cloud3D;
 
@@ -26,7 +27,7 @@ namespace ComUI.Plugin.Cloud3D;
 /// </summary>
 public sealed class CloudParamsPanelController
 {
-    private static readonly Brush Dim = new SolidColorBrush(Color.FromRgb(0x9D, 0x9D, 0x9D));
+    private static readonly Brush Dim = ThemeService.Current.AdaptiveBrush(Color.FromRgb(0x9D, 0x9D, 0x9D));
 
     private readonly Control _owner;                      // TopLevel/Clipboard 定位（复制历史/导出用）
     private readonly IBus _bus;                           // 数据源下拉重填（RefreshSourceTopics）
@@ -471,7 +472,7 @@ public sealed class CloudParamsPanelController
         Text = title,
         FontWeight = FontWeight.SemiBold,
         FontSize = 12,
-        Foreground = new SolidColorBrush(Color.FromRgb(0xE8, 0xE8, 0xEC)),
+        Foreground = ThemeService.Current.AdaptiveBrush(Color.FromRgb(0xE8, 0xE8, 0xEC)),
         Margin = new Thickness(0, 10, 0, 4),
     };
 

@@ -23,11 +23,11 @@ namespace ComUI.Plugin.Cloud3D;
 /// </summary>
 public sealed class CloudTreePanel : UserControl
 {
-    private static readonly Brush Dim = new SolidColorBrush(Color.FromRgb(0x9D, 0x9D, 0x9D));
-    private static readonly Brush DotOn = new SolidColorBrush(Color.FromRgb(0x66, 0xBB, 0x6A));
-    private static readonly Brush DotOff = new SolidColorBrush(Color.FromRgb(0x2A, 0x2A, 0x2E));
-    private static readonly Brush DotOffStroke = new SolidColorBrush(Color.FromRgb(0x77, 0x77, 0x7C));
-    private static readonly Brush SelBg = new SolidColorBrush(Color.FromRgb(0x2F, 0x2F, 0x33));
+    private static readonly Brush Dim = ThemeService.Current.AdaptiveBrush(Color.FromRgb(0x9D, 0x9D, 0x9D));
+    private static readonly Brush DotOn = ThemeService.Current.AdaptiveBrush(Color.FromRgb(0x66, 0xBB, 0x6A));
+    private static readonly Brush DotOff = ThemeService.Current.AdaptiveBrush(Color.FromRgb(0x2A, 0x2A, 0x2E));
+    private static readonly Brush DotOffStroke = ThemeService.Current.AdaptiveBrush(Color.FromRgb(0x77, 0x77, 0x7C));
+    private static readonly Brush SelBg = ThemeService.Current.AdaptiveBrush(Color.FromRgb(0x2F, 0x2F, 0x33));
 
     private readonly Cloud3DView _view;
     private readonly IBus? _bus;
@@ -84,7 +84,7 @@ public sealed class CloudTreePanel : UserControl
     {
         _view = view;
         _bus = bus;
-        Background = new SolidColorBrush(Color.FromRgb(0x1E, 0x1E, 0x20));
+        Background = ThemeService.Current.AdaptiveBrush(Color.FromRgb(0x1E, 0x1E, 0x20));
         Focusable = true;
 
         _cloudEyeBtn.PointerPressed += (_, e) =>
@@ -218,8 +218,8 @@ public sealed class CloudTreePanel : UserControl
         _cloudContent.IsVisible = !image;
         _tabImage.Background = image ? SelBg : Brushes.Transparent;
         _tabCloud.Background = image ? Brushes.Transparent : SelBg;
-        _tabImageText.Foreground = image ? Brushes.White : Dim;
-        _tabCloudText.Foreground = image ? Dim : Brushes.White;
+        _tabImageText.Foreground = image ? ThemeService.Current.Brush(ThemePalette.Text) : Dim;
+        _tabCloudText.Foreground = image ? Dim : ThemeService.Current.Brush(ThemePalette.Text);
         RefreshDetail();
     }
 
@@ -385,8 +385,8 @@ public sealed class CloudTreePanel : UserControl
     /// <summary>眼图标：睁眼=绿（眼眶+瞳孔）；闭眼=灰（一条线）。形状绘制（emoji 是彩色字体无法着色——BUG-036 同源）。</summary>
     private static Canvas BuildEyeGlyph(bool open)
     {
-        var brush = open ? new SolidColorBrush(Color.FromRgb(0x66, 0xBB, 0x6A))
-                         : new SolidColorBrush(Color.FromRgb(0x77, 0x77, 0x7C));
+        var brush = open ? ThemeService.Current.AdaptiveBrush(Color.FromRgb(0x66, 0xBB, 0x6A))
+                         : ThemeService.Current.AdaptiveBrush(Color.FromRgb(0x77, 0x77, 0x7C));
         var canvas = new Canvas { Width = 16, Height = 10, VerticalAlignment = VerticalAlignment.Center };
         if (open)
         {
@@ -544,7 +544,7 @@ public sealed class CloudTreePanel : UserControl
             {
                 Text = entry.Id, FontSize = 12.5,
                 VerticalAlignment = VerticalAlignment.Center,
-                Foreground = entry.Displayed ? Brushes.White : Dim,
+                Foreground = entry.Displayed ? ThemeService.Current.Brush(ThemePalette.Text) : Dim,
                 TextTrimming = TextTrimming.CharacterEllipsis,
             };
         }
@@ -756,7 +756,7 @@ public sealed class CloudTreePanel : UserControl
                 Text = info.Id,
                 FontSize = 12.5,
                 VerticalAlignment = VerticalAlignment.Center,
-                Foreground = info.Visible ? Brushes.White : Dim,
+                Foreground = info.Visible ? ThemeService.Current.Brush(ThemePalette.Text) : Dim,
             };
         }
         var count = new TextBlock
@@ -995,7 +995,7 @@ public sealed class CloudTreePanel : UserControl
         {
             Width = 26, Height = 22, CornerRadius = new CornerRadius(5),
             Background = new SolidColorBrush(Color.FromRgb(cur[0], cur[1], cur[2])),
-            BorderBrush = new SolidColorBrush(Color.FromRgb(0x55, 0x55, 0x5C)), BorderThickness = new Thickness(1),
+            BorderBrush = ThemeService.Current.AdaptiveBrush(Color.FromRgb(0x55, 0x55, 0x5C)), BorderThickness = new Thickness(1),
             VerticalAlignment = VerticalAlignment.Center,
         };
         var hexBox = new TextBox
@@ -1003,10 +1003,10 @@ public sealed class CloudTreePanel : UserControl
             FontSize = 11, Height = 22, Text = HexOf(cur[0], cur[1], cur[2]),
             Padding = new Thickness(8, 0, 2, 0),
             HorizontalContentAlignment = HorizontalAlignment.Left, VerticalContentAlignment = VerticalAlignment.Center,
-            Background = new SolidColorBrush(Color.FromRgb(0x3A, 0x3A, 0x40)),
-            Foreground = new SolidColorBrush(Color.FromRgb(0xE6, 0xE6, 0xEA)),
+            Background = ThemeService.Current.AdaptiveBrush(Color.FromRgb(0x3A, 0x3A, 0x40)),
+            Foreground = ThemeService.Current.AdaptiveBrush(Color.FromRgb(0xE6, 0xE6, 0xEA)),
             BorderThickness = new Thickness(0), CornerRadius = new CornerRadius(5),
-            CaretBrush = new SolidColorBrush(Color.FromRgb(0x0A, 0x84, 0xFF)),
+            CaretBrush = ThemeService.Current.AdaptiveBrush(Color.FromRgb(0x0A, 0x84, 0xFF)),
         };
         var hexRow = new Grid { ColumnDefinitions = new ColumnDefinitions("30,*"), Margin = new Thickness(0, 1) };
         hexRow.Children.Add(preview);
@@ -1095,7 +1095,7 @@ public sealed class CloudTreePanel : UserControl
         var applyBtn = new Button
         {
             Content = "应用变换", FontSize = 11, Height = 26, MinWidth = 76,
-            Background = new SolidColorBrush(Color.FromRgb(0x0A, 0x84, 0xFF)),
+            Background = ThemeService.Current.AdaptiveBrush(Color.FromRgb(0x0A, 0x84, 0xFF)),
             Foreground = Brushes.White, BorderThickness = new Thickness(0),
             CornerRadius = new CornerRadius(6), Padding = new Thickness(12, 0),
             HorizontalContentAlignment = HorizontalAlignment.Center,
@@ -1105,8 +1105,8 @@ public sealed class CloudTreePanel : UserControl
         var resetBtn = new Button
         {
             Content = "重置", FontSize = 11, Height = 26, MinWidth = 52,
-            Background = new SolidColorBrush(Color.FromRgb(0x3A, 0x3A, 0x40)),
-            Foreground = new SolidColorBrush(Color.FromRgb(0xE6, 0xE6, 0xEA)),
+            Background = ThemeService.Current.AdaptiveBrush(Color.FromRgb(0x3A, 0x3A, 0x40)),
+            Foreground = ThemeService.Current.AdaptiveBrush(Color.FromRgb(0xE6, 0xE6, 0xEA)),
             BorderThickness = new Thickness(0), CornerRadius = new CornerRadius(6),
             Padding = new Thickness(12, 0), HorizontalContentAlignment = HorizontalAlignment.Center,
             VerticalContentAlignment = VerticalAlignment.Center,
@@ -1136,13 +1136,13 @@ public sealed class CloudTreePanel : UserControl
                 FontSize = fontSize, Height = 24, Padding = padding, Text = text,
                 HorizontalContentAlignment = HorizontalAlignment.Center,
                 VerticalContentAlignment = VerticalAlignment.Center,
-                Background = new SolidColorBrush(Color.FromRgb(0x3A, 0x3A, 0x40)),
+                Background = ThemeService.Current.AdaptiveBrush(Color.FromRgb(0x3A, 0x3A, 0x40)),
                 BorderThickness = new Thickness(0), CornerRadius = new CornerRadius(5),
-                Foreground = new SolidColorBrush(Color.FromRgb(0xE6, 0xE6, 0xEA)),
-                CaretBrush = new SolidColorBrush(Color.FromRgb(0x0A, 0x84, 0xFF)),
+                Foreground = ThemeService.Current.AdaptiveBrush(Color.FromRgb(0xE6, 0xE6, 0xEA)),
+                CaretBrush = ThemeService.Current.AdaptiveBrush(Color.FromRgb(0x0A, 0x84, 0xFF)),
             };
-            box.GotFocus += (_, _) => box.Background = new SolidColorBrush(Color.FromRgb(0x4A, 0x4A, 0x52));
-            box.LostFocus += (_, _) => box.Background = new SolidColorBrush(Color.FromRgb(0x3A, 0x3A, 0x40));
+            box.GotFocus += (_, _) => box.Background = ThemeService.Current.AdaptiveBrush(Color.FromRgb(0x4A, 0x4A, 0x52));
+            box.LostFocus += (_, _) => box.Background = ThemeService.Current.AdaptiveBrush(Color.FromRgb(0x3A, 0x3A, 0x40));
             return box;
         }
         Grid LabeledRow(string label, TextBox box, double labelW = 52)

@@ -27,7 +27,7 @@ public sealed class AlgoSidebar : UserControl
     /// <summary>宿主日志回调（复制/粘贴等操作反馈）。</summary>
     public Action<string>? LogMessage { get; set; }
 
-    private static readonly IBrush SelectedBrush = new SolidColorBrush(Color.FromRgb(0x2F, 0x33, 0x3B));
+    private static readonly IBrush SelectedBrush = ThemeService.Current.AdaptiveBrush(Color.FromRgb(0x2F, 0x33, 0x3B));
 
     private readonly List<Button> _pipelineRows = new();
     private double _lastViewportW = 219;   // 侧边栏内容宽（视口宽 - _root 横向 Margin 16）
@@ -43,7 +43,7 @@ public sealed class AlgoSidebar : UserControl
     public AlgoSidebar(IBus bus)
     {
         _bus = bus;
-        Background = new SolidColorBrush(Color.FromRgb(0x23, 0x23, 0x26));
+        Background = ThemeService.Current.AdaptiveBrush(Color.FromRgb(0x23, 0x23, 0x26));
         Content = new ScrollViewer
         {
             VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
@@ -223,7 +223,7 @@ public sealed class AlgoSidebar : UserControl
             _pipelineSection.Children.Add(new TextBlock
             {
                 Text = "（在流水线页面点「保存算法」）",
-                FontSize = 11, Foreground = new SolidColorBrush(Color.FromRgb(0x77, 0x77, 0x7F)),
+                FontSize = 11, Foreground = ThemeService.Current.AdaptiveBrush(Color.FromRgb(0x77, 0x77, 0x7F)),
                 Margin = new Thickness(6, 2, 6, 0),
             });
             return;
@@ -335,7 +335,7 @@ public sealed class AlgoSidebar : UserControl
                 MinWidth = 22,
                 MinHeight = 20,
                 FontSize = 12,
-                Foreground = new SolidColorBrush(Color.FromRgb(0x9A, 0x9A, 0xA2)),
+                Foreground = ThemeService.Current.AdaptiveBrush(Color.FromRgb(0x9A, 0x9A, 0xA2)),
                 VerticalAlignment = VerticalAlignment.Center,
                 Cursor = new Cursor(StandardCursorType.Hand),
             };
@@ -389,7 +389,7 @@ public sealed class AlgoSidebar : UserControl
         {
             Text = "流水线算法",
             FontSize = 11.5,
-            Foreground = new SolidColorBrush(Color.FromRgb(0x8A, 0x8A, 0x92)),
+            Foreground = ThemeService.Current.AdaptiveBrush(Color.FromRgb(0x8A, 0x8A, 0x92)),
             VerticalAlignment = VerticalAlignment.Center,
         };
         var header = new Grid

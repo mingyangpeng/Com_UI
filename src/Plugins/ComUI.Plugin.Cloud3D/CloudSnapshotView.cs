@@ -11,6 +11,7 @@ using Avalonia.Media;
 using Avalonia.Media.Imaging;
 using Avalonia.Platform;
 using OpenTK.Mathematics;
+using ComUI.Sdk.Ui;
 
 namespace ComUI.Plugin.Cloud3D;
 
@@ -23,7 +24,7 @@ namespace ComUI.Plugin.Cloud3D;
 /// </summary>
 public sealed class CloudSnapshotView : UserControl, IDisposable
 {
-    private static readonly Brush Dim = new SolidColorBrush(Color.FromRgb(0x9D, 0x9D, 0x9D));
+    private static readonly Brush Dim = ThemeService.Current.AdaptiveBrush(Color.FromRgb(0x9D, 0x9D, 0x9D));
 
     /// <summary>快照实体：数据数组引用共享（不克隆），Count 已按工作台当前揭示进度截取。</summary>
     public sealed record SnapEntity(string Id, float[] Pts, byte[]? Col, int Count,
@@ -90,7 +91,7 @@ public sealed class CloudSnapshotView : UserControl, IDisposable
         _target = target;
         _travel = travel;
 
-        Background = new SolidColorBrush(Color.FromRgb(0x1E, 0x1E, 0x20));
+        Background = ThemeService.Current.AdaptiveBrush(Color.FromRgb(0x1E, 0x1E, 0x20));
         Focusable = true;
 
         foreach (var e in entities)
@@ -130,7 +131,7 @@ public sealed class CloudSnapshotView : UserControl, IDisposable
             Children = { resetBtn, _projCombo, _info },
         };
 
-        _tripod.Children.Add(new Ellipse { Width = 72, Height = 72, Fill = new SolidColorBrush(Color.FromArgb(0x55, 0, 0, 0)) });
+        _tripod.Children.Add(new Ellipse { Width = 72, Height = 72, Fill = ThemeService.Current.AdaptiveBrush(Color.FromArgb(0x55, 0, 0, 0)) });
         _tripod.Children.Add(_axZ);
         _tripod.Children.Add(_axY);
         _tripod.Children.Add(_axX);
@@ -140,7 +141,7 @@ public sealed class CloudSnapshotView : UserControl, IDisposable
 
         _viewArea = new Border
         {
-            Background = new SolidColorBrush(Color.FromRgb(0x16, 0x16, 0x18)),
+            Background = ThemeService.Current.AdaptiveBrush(Color.FromRgb(0x16, 0x16, 0x18)),
             ClipToBounds = true,
             Child = new Grid { Children = { _image, _tripod } },
         };
@@ -170,7 +171,7 @@ public sealed class CloudSnapshotView : UserControl, IDisposable
             _viewArea.Child = new TextBlock
             {
                 Text = "无 GL 上下文",
-                Foreground = new SolidColorBrush(Color.FromRgb(0xF1, 0x4C, 0x4C)),
+                Foreground = ThemeService.Current.AdaptiveBrush(Color.FromRgb(0xF1, 0x4C, 0x4C)),
                 HorizontalAlignment = HorizontalAlignment.Center,
                 VerticalAlignment = VerticalAlignment.Center,
             };

@@ -8,6 +8,7 @@ using Avalonia.Controls.Shapes;
 using Avalonia.Input;
 using Avalonia.Media;
 using Path = Avalonia.Controls.Shapes.Path;
+using ComUI.Sdk.Ui;
 
 namespace ComUI.Plugin.NodeGraph;
 
@@ -129,14 +130,14 @@ public sealed class EdgeGeometryController
             // 选中高亮：白色宽线垫底（先画，位于可视线下方）
             if (selected)
             {
-                var halo = EdgePath(p0, p1, new SolidColorBrush(Color.FromRgb(0xE8, 0xE8, 0xEC)), 7, c.Bend, c.Bend2, c.Anchors);
+                var halo = EdgePath(p0, p1, ThemeService.Current.AdaptiveBrush(Color.FromRgb(0xE8, 0xE8, 0xEC)), 7, c.Bend, c.Bend2, c.Anchors);
                 halo.IsHitTestVisible = false;
                 _edges.Children.Add(halo);
             }
 
             // 可视线：反馈边=琥珀色虚线（回灌上一轮结果）；普通边=类型色；选中时略加粗
             var path = EdgePath(p0, p1, c.Feedback
-                ? new SolidColorBrush(Color.FromRgb(0xEF, 0x9F, 0x27))
+                ? ThemeService.Current.AdaptiveBrush(Color.FromRgb(0xEF, 0x9F, 0x27))
                 : PortBrush(type), selected ? 3 : 2.2, c.Bend, c.Bend2, c.Anchors);
             if (c.Feedback) path.StrokeDashArray = new AvaloniaList<double> { 6, 4 };
             path.IsHitTestVisible = false;
@@ -149,8 +150,8 @@ public sealed class EdgeGeometryController
                     var dot = new Ellipse
                     {
                         Width = 9, Height = 9,
-                        Fill = new SolidColorBrush(Color.FromRgb(0xEF, 0x9F, 0x27)),
-                        Stroke = new SolidColorBrush(Color.FromRgb(0x23, 0x23, 0x26)),
+                        Fill = ThemeService.Current.AdaptiveBrush(Color.FromRgb(0xEF, 0x9F, 0x27)),
+                        Stroke = ThemeService.Current.AdaptiveBrush(Color.FromRgb(0x23, 0x23, 0x26)),
                         StrokeThickness = 1.5,
                         IsHitTestVisible = false,
                     };
@@ -363,7 +364,7 @@ public sealed class EdgeGeometryController
             g.CubicBezierTo(new Point(p0.X + dx, p0.Y), new Point(world.X - dx, world.Y), world);
             g.EndFigure(false);
         }
-        _tempEdge = new Path { Stroke = Brushes.White, StrokeThickness = 2.2, Data = geo };
+        _tempEdge = new Path { Stroke = ThemeService.Current.Brush(ThemePalette.Text), StrokeThickness = 2.2, Data = geo };
         _tempLayer.Children.Add(_tempEdge);
     }
 
@@ -388,8 +389,8 @@ public sealed class EdgeGeometryController
     /// <summary>端口类型 → 连线/端口圆点着色（迁自 NodeEditorView.PortBrush，单一事实源随连线几何在本类）。</summary>
     public static IBrush PortBrush(PortType t) => t switch
     {
-        PortType.Image => new SolidColorBrush(Color.FromRgb(0x4F, 0xC3, 0xF7)),   // 图像=蓝
-        PortType.Control => new SolidColorBrush(Color.FromRgb(0xE0, 0xA4, 0x51)), // 控制（循环计数/作用域标记）=琥珀
-        _ => new SolidColorBrush(Color.FromRgb(0x81, 0xC7, 0x84)),                // 点云=绿
+        PortType.Image => ThemeService.Current.AdaptiveBrush(Color.FromRgb(0x4F, 0xC3, 0xF7)),   // 图像=蓝
+        PortType.Control => ThemeService.Current.AdaptiveBrush(Color.FromRgb(0xE0, 0xA4, 0x51)), // 控制（循环计数/作用域标记）=琥珀
+        _ => ThemeService.Current.AdaptiveBrush(Color.FromRgb(0x81, 0xC7, 0x84)),                // 点云=绿
     };
 }
