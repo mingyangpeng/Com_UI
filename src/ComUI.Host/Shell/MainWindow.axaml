@@ -14,7 +14,7 @@
     <!-- 手写确定性布局：活动栏 / 侧边栏 / 标签页 / 属性 / 日志，全部宿主自有，无第三方停靠库 -->
     <Grid RowDefinitions="Auto,*,Auto">
         <!-- 菜单栏（内联背景：FluentTheme 的 MenuItem 模板不吃 /template/ Border#root 选择器） -->
-        <Menu Background="{DynamicResource Panel}" Foreground="{DynamicResource Text}">
+        <Menu x:Name="MainMenu" Background="{DynamicResource Panel}" Foreground="{DynamicResource Text}">
             <MenuItem Header="_文件">
                 <MenuItem Header="重新加载插件" InputGesture="F5" Click="ReloadPlugins_Click"/>
                 <MenuItem Header="打开插件目录" Click="OpenPluginDir_Click"/>

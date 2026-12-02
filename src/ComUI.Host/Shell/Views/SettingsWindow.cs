@@ -10,13 +10,15 @@ namespace ComUI.Host.Views;
 /// </summary>
 public sealed class SettingsWindow : Window
 {
+    private readonly SettingsView _settingsView = new();
+
     public SettingsWindow()
     {
         Title = "设置";
-        Width = 520;
-        Height = 700;
-        MinWidth = 400;
-        MinHeight = 500;
+        Width = 560;
+        Height = 760;
+        MinWidth = 440;
+        MinHeight = 560;
         WindowStartupLocation = WindowStartupLocation.CenterOwner;
         ShowInTaskbar = false;
         CanResize = true;
@@ -26,7 +28,9 @@ public sealed class SettingsWindow : Window
         Content = new Border
         {
             Background = ThemeService.Current.Brush(ThemePalette.Panel),
-            Child = new SettingsView(),
+            Child = _settingsView,
         };
+        // 关闭时退订主题/样式事件，避免历史弹窗实例被长期持有反复刷新
+        Closing += (_, _) => _settingsView.Dispose();
     }
 }

@@ -27,7 +27,7 @@ namespace ComUI.Plugin.NodeGraph;
 /// 栏目顺序持久化在 config/op_order.json（旧版纯数组格式自动兼容）。
 /// 拖拽卡片 = 直接放置（用面板当前参数）。
 /// </summary>
-public sealed class NodeLibraryView : UserControl, IDisposable, IPanelParamsProvider
+public sealed class NodeLibraryView : UserControl, IDisposable, IThemeAware, IPanelParamsProvider
 {
 
     /// <summary>属性面板「加入画布」按钮触发（参数 = 节点类型 Id；面板参数覆盖由宿主读取应用）。</summary>
@@ -45,6 +45,11 @@ public sealed class NodeLibraryView : UserControl, IDisposable, IPanelParamsProv
     private string _scope = "全部";                            // 大类并列 Tab：全部 / 2D / 3D / 流程 / 其它
     private bool _collapseInitialized;                         // 首次构建默认全部折叠（无持久化时）
     private readonly List<Border> _tabBorders = new();         // 大类 Tab 视觉刷新用
+    private TextBox? _searchBox;                               // 搜索框（样式变更即时刷新用）
+    private Button? _searchClearBtn;                          // 搜索框清除按钮
+    private TextBlock? _searchIcon;                           // 搜索框放大镜图标
+    private Border? _searchHost;                              // 搜索框外框（背景色）
+    private bool _styleChangedSubscribed;                     // UiStyleService 订阅标记（Dispose 退订）
     private string? _selectedDefId;                            // 属性面板当前显示的算子 Id（单击行切换）
     /// <summary>算子参数覆盖（面板里编辑的值）：defId → 参数名 → 文本。加入画布时由宿主应用到新节点。</summary>
     public IReadOnlyDictionary<string, Dictionary<string, string>> ParamOverrides => _paramOverrides;
@@ -93,19 +98,20 @@ public sealed class NodeLibraryView : UserControl, IDisposable, IPanelParamsProv
         {
             Watermark = "搜索算子",
             Classes = { "searchbox" },   // App.axaml 里覆盖焦点蓝框（保留输入功能）
-            FontSize = 12,
+            FontSize = UiStyleService.Current.FontSize(UiStyleCatalog.LibrarySearch, 12),
             Background = Brushes.Transparent,
             BorderThickness = new Thickness(0),
             Padding = new Thickness(0),
             VerticalContentAlignment = VerticalAlignment.Center,
             MinHeight = 26,
         };
+        _searchBox = searchBox;
         searchBox.TextChanged += (_, _) => { _filter = searchBox.Text ?? ""; Rebuild(); };
         var clearBtn = new Button
         {
             Content = "✕",
-            FontSize = 10,
-            Foreground = Dim,
+            FontSize = UiStyleService.Current.FontSize(UiStyleCatalog.LibrarySearch, 10),
+            Foreground = UiStyleService.Current.Foreground(UiStyleCatalog.LibrarySearch, Dim),
             Background = Brushes.Transparent,
             BorderThickness = new Thickness(0),
             Width = 20, Height = 20,
@@ -113,9 +119,18 @@ public sealed class NodeLibraryView : UserControl, IDisposable, IPanelParamsProv
             Cursor = new Cursor(StandardCursorType.Arrow),
             IsVisible = false,
         };
+        _searchClearBtn = clearBtn;
         clearBtn.Click += (_, _) => searchBox.Text = "";
         searchBox.TextChanged += (_, _) => clearBtn.IsVisible = !string.IsNullOrEmpty(searchBox.Text);
-        var searchIcon = new TextBlock { Text = "⌕", FontSize = 16, Foreground = Dim, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 6, 0) };
+        var searchIcon = new TextBlock
+        {
+            Text = "⌕",
+            FontSize = UiStyleService.Current.FontSize(UiStyleCatalog.LibrarySearch, 16),
+            Foreground = UiStyleService.Current.Foreground(UiStyleCatalog.LibrarySearch, Dim),
+            VerticalAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(0, 0, 6, 0),
+        };
+        _searchIcon = searchIcon;
         var searchGrid = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*,Auto") };
         searchGrid.Children.Add(searchIcon);
         searchBox.SetValue(Grid.ColumnProperty, 1);
@@ -125,7 +140,7 @@ public sealed class NodeLibraryView : UserControl, IDisposable, IPanelParamsProv
         var search = new Border
         {
             Child = searchGrid,
-            Background = CardBg,
+            Background = UiStyleService.Current.Background(UiStyleCatalog.LibrarySearch, CardBg),
             BorderBrush = Hairline,
             BorderThickness = new Thickness(1),
             CornerRadius = new CornerRadius(9),
@@ -133,6 +148,7 @@ public sealed class NodeLibraryView : UserControl, IDisposable, IPanelParamsProv
             Margin = new Thickness(10, 10, 4, 6),
             Height = 32,
         };
+        _searchHost = search;
 
         // 折叠/展开全部栏目按钮（macOS 小图标按钮，状态随当前折叠情况切换）
         var foldBtn = new Button
@@ -212,8 +228,9 @@ public sealed class NodeLibraryView : UserControl, IDisposable, IPanelParamsProv
                 Cursor = new Cursor(StandardCursorType.Hand),
                 Child = new TextBlock
                 {
-                    Text = label, FontSize = 11,
-                    Foreground = SubText,
+                    Text = label,
+                    FontSize = UiStyleService.Current.FontSize(UiStyleCatalog.LibraryTab, 11),
+                    Foreground = UiStyleService.Current.Foreground(UiStyleCatalog.LibraryTab, SubText),
                     HorizontalAlignment = HorizontalAlignment.Center,
                     VerticalAlignment = VerticalAlignment.Center,
                 },
@@ -249,6 +266,9 @@ public sealed class NodeLibraryView : UserControl, IDisposable, IPanelParamsProv
             Children = { root, _dropLine },   // 结构稳定：Rebuild 只重填 _listPanel
         };
         RebuildList();
+
+        UiStyleService.Current.StyleChanged += OnStyleChanged;
+        _styleChangedSubscribed = true;
 
         // 容器级指针状态机（栏目头排序）——按下分组取自事件源的 Tag（不依赖几何命中，
         // 避免折叠 Rebuild 后新 header 尚未布局导致 TranslatePoint/Bounds 失效）。
@@ -311,7 +331,49 @@ public sealed class NodeLibraryView : UserControl, IDisposable, IPanelParamsProv
         };
     }
 
-    public void Dispose() { }
+    public void Dispose()
+    {
+        if (!_styleChangedSubscribed) return;
+        UiStyleService.Current.StyleChanged -= OnStyleChanged;
+        _styleChangedSubscribed = false;
+    }
+
+    // ==================== 样式即时生效 ====================
+
+    private void OnStyleChanged()
+    {
+        if (!_styleChangedSubscribed) return;
+        if (Dispatcher.UIThread.CheckAccess()) RefreshStylesAndRebuild();
+        else Dispatcher.UIThread.Post(RefreshStylesAndRebuild);
+    }
+
+    /// <summary>主题切换：共享 Brush 自动跟随，仍重建以刷新颜色字面量创建的控件并重新读取用户覆盖。</summary>
+    public void OnThemeChanged(AppTheme theme)
+    {
+        if (Dispatcher.UIThread.CheckAccess()) RefreshStylesAndRebuild();
+        else Dispatcher.UIThread.Post(RefreshStylesAndRebuild);
+    }
+
+    /// <summary>搜索框与大类 Tab 在 Content 构造期创建、不在 Rebuild 范围内，需显式重读样式。</summary>
+    private void RefreshStylesAndRebuild()
+    {
+        if (_searchBox is not null)
+            _searchBox.FontSize = UiStyleService.Current.FontSize(UiStyleCatalog.LibrarySearch, 12);
+        if (_searchClearBtn is not null)
+        {
+            _searchClearBtn.FontSize = UiStyleService.Current.FontSize(UiStyleCatalog.LibrarySearch, 10);
+            _searchClearBtn.Foreground = UiStyleService.Current.Foreground(UiStyleCatalog.LibrarySearch, Dim);
+        }
+        if (_searchIcon is not null)
+        {
+            _searchIcon.FontSize = UiStyleService.Current.FontSize(UiStyleCatalog.LibrarySearch, 16);
+            _searchIcon.Foreground = UiStyleService.Current.Foreground(UiStyleCatalog.LibrarySearch, Dim);
+        }
+        if (_searchHost is not null)
+            _searchHost.Background = UiStyleService.Current.Background(UiStyleCatalog.LibrarySearch, CardBg);
+        RefreshTabVisuals();
+        Rebuild();
+    }
 
     // ==================== 栏目顺序（拖拽排序 + 持久化） ====================
 
@@ -401,7 +463,11 @@ public sealed class NodeLibraryView : UserControl, IDisposable, IPanelParamsProv
             var tab = _tabBorders[i];
             tab.Background = active ? ThemeService.Current.AdaptiveBrush(Color.FromArgb(0x38, 0x0A, 0x84, 0xFF)) : Brushes.Transparent;
             tab.BorderBrush = active ? SelectBlue : Hairline;
-            if (tab.Child is TextBlock t) t.Foreground = active ? Brushes.White : SubText;
+            if (tab.Child is TextBlock t)
+            {
+                t.FontSize = UiStyleService.Current.FontSize(UiStyleCatalog.LibraryTab, 11);
+                t.Foreground = UiStyleService.Current.Foreground(UiStyleCatalog.LibraryTab, active ? Brushes.White : SubText);
+            }
         }
     }
 
@@ -535,24 +601,25 @@ public sealed class NodeLibraryView : UserControl, IDisposable, IPanelParamsProv
         var arrow = new TextBlock
         {
             Text = expanded ? "▾" : "▸",
-            FontSize = 10,
-            Foreground = Dim,
+            FontSize = UiStyleService.Current.FontSize(UiStyleCatalog.LibraryGroup, 10),
+            Foreground = UiStyleService.Current.Foreground(UiStyleCatalog.LibraryGroup, Dim),
             VerticalAlignment = VerticalAlignment.Center,
             Margin = new Thickness(0, 0, 5, 0),
         };
         var title = new TextBlock
         {
             Text = name,
-            FontSize = 12,
+            FontSize = UiStyleService.Current.FontSize(UiStyleCatalog.LibraryGroup, 12),
             FontWeight = FontWeight.SemiBold,
-            Foreground = ThemeService.Current.AdaptiveBrush(Color.FromRgb(0xE8, 0xE8, 0xEC)),
+            Foreground = UiStyleService.Current.Foreground(UiStyleCatalog.LibraryGroup,
+                ThemeService.Current.AdaptiveBrush(Color.FromRgb(0xE8, 0xE8, 0xEC))),
             VerticalAlignment = VerticalAlignment.Center,
         };
         var countText = new TextBlock
         {
             Text = count.ToString(),
-            FontSize = 10.5,
-            Foreground = Dim,
+            FontSize = UiStyleService.Current.FontSize(UiStyleCatalog.LibraryGroup, 10.5),
+            Foreground = UiStyleService.Current.Foreground(UiStyleCatalog.LibraryGroup, Dim),
             VerticalAlignment = VerticalAlignment.Center,
             Margin = new Thickness(7, 0, 0, 0),
         };
@@ -568,7 +635,7 @@ public sealed class NodeLibraryView : UserControl, IDisposable, IPanelParamsProv
         var header = new Border
         {
             Height = 30,
-            Background = GroupBg,
+            Background = UiStyleService.Current.Background(UiStyleCatalog.LibraryGroup, GroupBg),
             BorderBrush = Hairline,
             BorderThickness = new Thickness(0, 0, 0, 1),
             Padding = new Thickness(9, 0, 7, 0),
@@ -612,23 +679,24 @@ public sealed class NodeLibraryView : UserControl, IDisposable, IPanelParamsProv
         var arrow = new TextBlock
         {
             Text = expanded ? "▾" : "▸",
-            FontSize = 9,
-            Foreground = Dim,
+            FontSize = UiStyleService.Current.FontSize(UiStyleCatalog.LibrarySub, 9),
+            Foreground = UiStyleService.Current.Foreground(UiStyleCatalog.LibrarySub, Dim),
             VerticalAlignment = VerticalAlignment.Center,
             Margin = new Thickness(0, 0, 4, 0),
         };
         var label = new TextBlock
         {
             Text = name,
-            FontSize = 10.5,
-            Foreground = expanded ? ThemeService.Current.AdaptiveBrush(Color.FromRgb(0xC8, 0xC8, 0xCE)) : SubText,
+            FontSize = UiStyleService.Current.FontSize(UiStyleCatalog.LibrarySub, 10.5),
+            Foreground = UiStyleService.Current.Foreground(UiStyleCatalog.LibrarySub,
+                expanded ? ThemeService.Current.AdaptiveBrush(Color.FromRgb(0xC8, 0xC8, 0xCE)) : SubText),
             VerticalAlignment = VerticalAlignment.Center,
         };
         var num = new TextBlock
         {
             Text = count.ToString(),
-            FontSize = 9.5,
-            Foreground = Hint,
+            FontSize = UiStyleService.Current.FontSize(UiStyleCatalog.LibrarySub, 9.5),
+            Foreground = UiStyleService.Current.Foreground(UiStyleCatalog.LibrarySub, Hint),
             VerticalAlignment = VerticalAlignment.Center,
             Margin = new Thickness(5, 0, 0, 0),
         };
@@ -935,8 +1003,9 @@ public sealed class NodeLibraryView : UserControl, IDisposable, IPanelParamsProv
         var label = new TextBlock
         {
             Text = text,
-            FontSize = 9,
-            Foreground = ThemeService.Current.AdaptiveBrush(Color.FromRgb(0xDE, 0xDE, 0xE3)),
+            FontSize = UiStyleService.Current.FontSize(UiStyleCatalog.LibraryCard, 9),
+            Foreground = UiStyleService.Current.Foreground(UiStyleCatalog.LibraryCard,
+                ThemeService.Current.AdaptiveBrush(Color.FromRgb(0xDE, 0xDE, 0xE3))),
             HorizontalAlignment = HorizontalAlignment.Center,
             VerticalAlignment = VerticalAlignment.Top,
             TextAlignment = TextAlignment.Center,
@@ -958,7 +1027,7 @@ public sealed class NodeLibraryView : UserControl, IDisposable, IPanelParamsProv
         {
             Width = 42,
             Height = 48,
-            Background = CardBg,
+            Background = UiStyleService.Current.Background(UiStyleCatalog.LibraryCard, CardBg),
             BorderBrush = Hairline,
             BorderThickness = new Thickness(1),
             Padding = new Thickness(1, 3, 1, 2),
@@ -969,10 +1038,12 @@ public sealed class NodeLibraryView : UserControl, IDisposable, IPanelParamsProv
         };
     }
 
-    /// <summary>统一切换卡片三态：选中（蓝底白字）/ hover（浅灰）/ 常态。</summary>
-    private static void ApplyCardVisual(Border card, bool selected, bool hover)
+    /// <summary>统一切换卡片三态：选中（蓝底白字）/ hover（浅灰）/ 常态；用户背景覆盖只作用于非选中态。</summary>
+    private void ApplyCardVisual(Border card, bool selected, bool hover)
     {
-        card.Background = selected ? CardSelected : hover ? CardHover : CardBg;
+        var normalBg = UiStyleService.Current.Background(UiStyleCatalog.LibraryCard, CardBg);
+        var hoverBg = UiStyleService.Current.Background(UiStyleCatalog.LibraryCard, CardHover);
+        card.Background = selected ? CardSelected : hover ? hoverBg : normalBg;
         card.BorderBrush = selected ? SelectBlue : Hairline;
     }
 

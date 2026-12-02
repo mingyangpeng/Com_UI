@@ -106,7 +106,13 @@ public partial class MainWindow : Window
 
         _log.EntryAdded += e => Dispatcher.UIThread.Post(() => _logView.Append(e));
 
-        Opened += (_, _) => Start();
+        Opened += (_, _) =>
+        {
+            Start();
+            // 命令行 --open-settings：启动时直接弹设置窗（调试/快捷入口）
+            if (Environment.GetCommandLineArgs().Contains("--open-settings"))
+                ShowSettings();
+        };
         PointerMoved += Window_PointMoved;
         PointerReleased += Window_PointReleased;
         PositionChanged += (_, e) => TrackGoodGeo();
@@ -139,6 +145,10 @@ public partial class MainWindow : Window
                 }
             }
         };
+
+        // UiStyle 叠加层：用户改样式后立即刷新状态栏与菜单；未设置时用主题 Brush，视觉零变化。
+        ApplyShellUiStyle();
+        UiStyleService.Current.StyleChanged += ApplyShellUiStyle;
     }
 
     private ContentControl _logHost;
@@ -468,8 +478,46 @@ public partial class MainWindow : Window
 
     // ==================== 菜单 ====================
 
+    /// <summary>UiStyle 叠加层：状态栏 / 菜单文字的字号与颜色即时覆盖；未覆盖时沿用当前主题 Brush。</summary>
+    private void ApplyShellUiStyle()
+    {
+        var statusSize = UiStyleService.Current.FontSize(UiStyleCatalog.ShellStatus, 12);
+        var statusBrush = UiStyleService.Current.Foreground(UiStyleCatalog.ShellStatus,
+            ThemeService.Current.Brush(ThemePalette.TextDim));
+        _statusText.FontSize = statusSize;
+        _statusText.Foreground = statusBrush;
+        _pluginCountText.FontSize = statusSize;
+        _pluginCountText.Foreground = statusBrush;
+
+        // 菜单 AXAML 未显式写 FontSize（继承 Window 的 13），故 fallback 用 13 保证未设置时零变化。
+        var menuSize = UiStyleService.Current.FontSize(UiStyleCatalog.ShellMenu, 13);
+        var menuBrush = UiStyleService.Current.Foreground(UiStyleCatalog.ShellMenu,
+            ThemeService.Current.Brush(ThemePalette.Text));
+        if (this.FindControl<Menu>("MainMenu") is { } menu)
+        {
+            menu.FontSize = menuSize;
+            menu.Foreground = menuBrush;
+            ApplyMenuUiStyle(menu.Items, menuSize, menuBrush);
+        }
+    }
+
+    /// <summary>遍历菜单逻辑树（含子菜单项），不依赖弹出层是否已展开。</summary>
+    private static void ApplyMenuUiStyle(System.Collections.IEnumerable? items, double fontSize, IBrush foreground)
+    {
+        if (items is null) return;
+        foreach (var item in items)
+        {
+            if (item is not MenuItem menuItem) continue;
+            menuItem.FontSize = fontSize;
+            menuItem.Foreground = foreground;
+            ApplyMenuUiStyle(menuItem.Items, fontSize, foreground);
+        }
+    }
+
     /// <summary>文件菜单「设置」：弹出独立设置窗口（不占侧边栏）；重复点击则激活已有窗口。</summary>
-    private void OpenSettings_Click(object? sender, RoutedEventArgs e)
+    private void OpenSettings_Click(object? sender, RoutedEventArgs e) => ShowSettings();
+
+    private void ShowSettings()
     {
         var existing = this.OwnedWindows.OfType<SettingsWindow>().FirstOrDefault();
         if (existing is not null)

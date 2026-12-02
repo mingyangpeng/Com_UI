@@ -59,6 +59,12 @@ public sealed class NodeEditorView : UserControl, IDisposable, IPanelParamsProvi
 
     private readonly Dictionary<string, Border> _cards = new();
     private readonly Dictionary<string, Ellipse> _dots = new();
+
+    // 分类样式：登记节点卡片内受 Node.Title / Node.Port 控制的 TextBlock，
+    // 连同各自的"主题默认 Brush/原字号"一起记住——清除用户覆盖时才能精确回到原外观。
+    private readonly record struct StyledText(TextBlock Block, IBrush DefaultForeground, double DefaultSize);
+    private readonly Dictionary<string, List<StyledText>> _nodeTitleTexts = new();
+    private readonly Dictionary<string, List<StyledText>> _nodePortTexts = new();
     private sealed class PreviewSlot
     {
         public Border Box = null!;
@@ -345,6 +351,9 @@ public sealed class NodeEditorView : UserControl, IDisposable, IPanelParamsProvi
                 e.Handled = true;
             }
         });
+
+        // 分类样式变更即时刷新节点标题/端口文字；Dispose 时退订。
+        UiStyleService.Current.StyleChanged += RefreshNodeTextStyles;
     }
 
     /// <summary>释放 draw 卡片内嵌的 3D 预览控件（每个持有一个 GL 上下文）。
@@ -367,6 +376,9 @@ public sealed class NodeEditorView : UserControl, IDisposable, IPanelParamsProvi
     public void Dispose()
     {
         DisposeAllPreviews();   // 释放所有内嵌 3D 预览的 GL 上下文（随标签页关闭）
+        UiStyleService.Current.StyleChanged -= RefreshNodeTextStyles;
+        _nodeTitleTexts.Clear();
+        _nodePortTexts.Clear();
 
         // 视图销毁时若仍在全屏，恢复窗口并解绑 Esc 监听，避免残留
         if (_fullscreenWindow is { } win)
@@ -996,6 +1008,34 @@ public sealed class NodeEditorView : UserControl, IDisposable, IPanelParamsProvi
         return node.Title ?? NodeDefs.Map[node.DefId].Name;
     }
 
+    private static void RegisterStyledText(Dictionary<string, List<StyledText>> store, string nodeId,
+        TextBlock block, IBrush defaultForeground, double defaultFontSize)
+    {
+        if (!store.TryGetValue(nodeId, out var list))
+            store[nodeId] = list = new List<StyledText>();
+        list.Add(new StyledText(block, defaultForeground, defaultFontSize));
+    }
+
+    /// <summary>
+    /// 分类样式变更：只改已登记 TextBlock 的字号/字色，不重建卡片——
+    /// 避免破坏连线缓存、预览 GL 上下文、拖拽与选中状态。
+    /// </summary>
+    private void RefreshNodeTextStyles()
+    {
+        foreach (var list in _nodeTitleTexts.Values)
+            foreach (var t in list)
+            {
+                t.Block.FontSize = UiStyleService.Current.FontSize(UiStyleCatalog.NodeTitle, t.DefaultSize);
+                t.Block.Foreground = UiStyleService.Current.Foreground(UiStyleCatalog.NodeTitle, t.DefaultForeground);
+            }
+        foreach (var list in _nodePortTexts.Values)
+            foreach (var t in list)
+            {
+                t.Block.FontSize = UiStyleService.Current.FontSize(UiStyleCatalog.NodePort, t.DefaultSize);
+                t.Block.Foreground = UiStyleService.Current.Foreground(UiStyleCatalog.NodePort, t.DefaultForeground);
+            }
+    }
+
     private void BuildCard(NodeInstance node, NodeDef def)
     {
         var dot = new Ellipse { Width = 8, Height = 8, Fill = IdleBrush, VerticalAlignment = VerticalAlignment.Center };
@@ -1027,13 +1067,14 @@ public sealed class NodeEditorView : UserControl, IDisposable, IPanelParamsProvi
         var titleBlock = new TextBlock
         {
             Text = node.Title ?? def.Name,
-            FontSize = 12,
+            FontSize = UiStyleService.Current.FontSize(UiStyleCatalog.NodeTitle, 12),
             FontWeight = FontWeight.SemiBold,
-            Foreground = Brushes.White,
+            Foreground = UiStyleService.Current.Foreground(UiStyleCatalog.NodeTitle, Brushes.White),
             VerticalAlignment = VerticalAlignment.Center,
             TextTrimming = TextTrimming.CharacterEllipsis,
             Margin = new Thickness(0, 0, 6, 0),
         };
+        RegisterStyledText(_nodeTitleTexts, node.Id, titleBlock, Brushes.White, 12);
         headerGrid.Children.Add(titleBlock);
         dot.HorizontalAlignment = HorizontalAlignment.Right;
         dot.SetValue(Grid.ColumnProperty, 1);
@@ -1109,11 +1150,13 @@ public sealed class NodeEditorView : UserControl, IDisposable, IPanelParamsProvi
             nameBox.LostFocus += (_, _) => CommitName();
             var nameLabel = new TextBlock
             {
-                Text = "名字", FontSize = 11,
-                Foreground = ThemeService.Current.AdaptiveBrush(Color.FromRgb(0x9D, 0x9D, 0x9D)),
+                Text = "名字",
+                FontSize = UiStyleService.Current.FontSize(UiStyleCatalog.NodePort, 11),
+                Foreground = UiStyleService.Current.Foreground(UiStyleCatalog.NodePort, DimText),
                 VerticalAlignment = VerticalAlignment.Center,
                 MinWidth = 44, Margin = new Thickness(0, 0, 6, 0),   // CJK 度量偏小（BUG-050）
             };
+            RegisterStyledText(_nodePortTexts, node.Id, nameLabel, DimText, 11);
             Grid.SetColumn(nameLabel, 0);
             Grid.SetColumn(nameBox, 1);
             var nameRow = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*"), Margin = new Thickness(0, 0, 0, 4) };
@@ -1188,24 +1231,23 @@ public sealed class NodeEditorView : UserControl, IDisposable, IPanelParamsProvi
         foreach (var p in def.Params)
         {
             var editor = BuildParamEditor(node, p);
+            var paramLabel = new TextBlock
+            {
+                Text = p.Label,
+                FontSize = UiStyleService.Current.FontSize(UiStyleCatalog.NodePort, 11),
+                Foreground = UiStyleService.Current.Foreground(UiStyleCatalog.NodePort, DimText),
+                VerticalAlignment = VerticalAlignment.Center,
+                // 中文字符度量宽度偏小（"主题"实测 19px、渲染需 22px）会裁掉末字右侧，
+                // 保留 4 汉字宽度 + 6px 间距，编辑框也随列对齐
+                MinWidth = 44,
+                Margin = new Thickness(0, 0, 6, 0),
+            };
+            RegisterStyledText(_nodePortTexts, node.Id, paramLabel, DimText, 11);
             var prow = new Grid
             {
                 Height = ParamH,
                 ColumnDefinitions = new ColumnDefinitions("Auto,*"),
-                Children =
-                {
-                    new TextBlock
-                    {
-                        Text = p.Label, FontSize = 11,
-                        Foreground = ThemeService.Current.AdaptiveBrush(Color.FromRgb(0x9D, 0x9D, 0x9D)),
-                        VerticalAlignment = VerticalAlignment.Center,
-                        // 中文字符度量宽度偏小（"主题"实测 19px、渲染需 22px）会裁掉末字右侧，
-                        // 保留 4 汉字宽度 + 6px 间距，编辑框也随列对齐
-                        MinWidth = 44,
-                        Margin = new Thickness(0, 0, 6, 0),
-                    },
-                    editor,
-                },
+                Children = { paramLabel, editor },
             };
             if (!string.IsNullOrWhiteSpace(p.Description))
                 ToolTip.SetTip(prow, p.Description);   // 卡片空间紧：说明走悬浮提示
@@ -1360,12 +1402,17 @@ public sealed class NodeEditorView : UserControl, IDisposable, IPanelParamsProvi
             }
         };
 
+        // 端口名原先未显式设 Foreground（继承主题文字色），这里用同一主题文字 Brush 作默认值，
+        // 用户未设置 Node.Port 时外观与原来完全一致。
+        var portTextDefault = ThemeService.Current.Brush(ThemePalette.Text);
         var text = new TextBlock
         {
             Text = port.Name,
-            FontSize = 11.5,
+            FontSize = UiStyleService.Current.FontSize(UiStyleCatalog.NodePort, 11.5),
+            Foreground = UiStyleService.Current.Foreground(UiStyleCatalog.NodePort, portTextDefault),
             VerticalAlignment = VerticalAlignment.Center,
         };
+        RegisterStyledText(_nodePortTexts, node.Id, text, portTextDefault, 11.5);
 
         var row = new Grid { Height = RowH };
         if (isInput)
@@ -1902,6 +1949,8 @@ public sealed class NodeEditorView : UserControl, IDisposable, IPanelParamsProvi
         foreach (var k in _paramRefreshers.Keys.Where(k => k.NodeId == nodeId).ToList()) _paramRefreshers.Remove(k);
         if (_cards.Remove(nodeId, out var card)) _nodesLayer.Children.Remove(card);
         if (_dots.Remove(nodeId, out var dot)) _nodesLayer.Children.Remove(dot);
+        _nodeTitleTexts.Remove(nodeId);   // 分类样式登记表同步清理，避免持有已删除卡片
+        _nodePortTexts.Remove(nodeId);
         RedrawEdges();
         RedrawScopes();   // 删除循环节点 → 去掉对应作用域框
         ScheduleAutoRun();
@@ -1917,6 +1966,8 @@ public sealed class NodeEditorView : UserControl, IDisposable, IPanelParamsProvi
         _cards.Clear();
         _dots.Clear();
         _portDots.Clear();
+        _nodeTitleTexts.Clear();
+        _nodePortTexts.Clear();
         RedrawEdges();
         RedrawScopes();
     }
@@ -2244,6 +2295,8 @@ public sealed class NodeEditorView : UserControl, IDisposable, IPanelParamsProvi
         _nodesLayer.Children.Clear();
         _cards.Clear();
         _dots.Clear();
+        _nodeTitleTexts.Clear();   // 旧卡片即将丢弃，样式登记表一并清空后由 BuildCard 重新登记
+        _nodePortTexts.Clear();
         foreach (var n in _graph.Nodes)
         {
             BuildCard(n, NodeDefs.Map[n.DefId]);

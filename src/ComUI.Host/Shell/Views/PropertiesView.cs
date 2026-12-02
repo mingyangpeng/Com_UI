@@ -25,14 +25,19 @@ public sealed class PropertiesView : UserControl
     // —— 对象模式：算子详情 ——
     private readonly StackPanel _objectSection = new() { Spacing = 0, IsVisible = false };
     private CollapsibleSection _objectCard = null!;   // 标题随 SectionTitle 变化（算子/点云/图像）
+    // 标题/正文字号与字色接入分类样式；未覆盖时传入的 Header/Dim 仍是跟随主题的 Brush。
     private readonly TextBlock _objTitle = new()
     {
-        FontSize = 15, FontWeight = FontWeight.SemiBold, Foreground = Header,
+        FontSize = UiStyleService.Current.FontSize(UiStyleCatalog.PropertiesTitle, 15),
+        FontWeight = FontWeight.SemiBold,
+        Foreground = UiStyleService.Current.Foreground(UiStyleCatalog.PropertiesTitle, Header),
         TextWrapping = TextWrapping.Wrap,
     };
     private readonly TextBlock _objDesc = new()
     {
-        FontSize = 11.5, Foreground = Dim, TextWrapping = TextWrapping.Wrap,
+        FontSize = UiStyleService.Current.FontSize(UiStyleCatalog.PropertiesBody, 11.5),
+        Foreground = UiStyleService.Current.Foreground(UiStyleCatalog.PropertiesBody, Dim),
+        TextWrapping = TextWrapping.Wrap,
     };
     private readonly StackPanel _objRows = new() { Spacing = 0 };
 
@@ -95,6 +100,17 @@ public sealed class PropertiesView : UserControl
             HorizontalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled,
             Content = body,
         };
+
+        // 分类样式变更即时刷新：两块 TextBlock 均为持有的字段，直接改属性即可，无需重建面板。
+        UiStyleService.Current.StyleChanged += OnUiStyleChanged;
+    }
+
+    private void OnUiStyleChanged()
+    {
+        _objTitle.FontSize = UiStyleService.Current.FontSize(UiStyleCatalog.PropertiesTitle, 15);
+        _objTitle.Foreground = UiStyleService.Current.Foreground(UiStyleCatalog.PropertiesTitle, Header);
+        _objDesc.FontSize = UiStyleService.Current.FontSize(UiStyleCatalog.PropertiesBody, 11.5);
+        _objDesc.Foreground = UiStyleService.Current.Foreground(UiStyleCatalog.PropertiesBody, Dim);
     }
 
     public void SetPanelRows(IEnumerable<(string Key, string Value)> rows)
