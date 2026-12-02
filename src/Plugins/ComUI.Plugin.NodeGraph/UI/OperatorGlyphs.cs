@@ -85,26 +85,71 @@ public static class OperatorGlyphs
         ("hough_lines",           "📏", Orange, "霍夫检测"),
         ("region_stats",          "📊", Blue,   "区域统计"),
 
-        // —— 3D 点云 ——
-        ("point3d.voxel",         "🧊", Teal,   "点云处理"),
-        ("circle_fit",            "⭕", Pink,   "几何量测"),
-        ("dome_fit",              "⛰️", Pink,   "几何量测"),
-        ("point3d.profile",       "📈", Green,  "几何量测"),
-        ("region_plane",          "📐", Teal,   "几何量测"),
-        ("bump_report",           "📋", Orange, "几何量测"),
-        ("cloud_diff",            "🆚", Orange, "点云比对"),
-        ("manual_regist",         "🎯", Purple, "点云比对"),
-        ("bump_ng",               "⚠️", Green,  "业务判定"),
-        ("region.ratio",          "📐", Green,  "业务判定"),
-
         // —— 子流程 ——
         ("sub.",                  "📦", Indigo, "子流程"),
+    };
+
+    /// <summary>
+    /// 3D 点云专用子模块规则（仅对 Group="3D 点云" 生效，与 2D/IO 完全隔离）。
+    /// 按算子真实功能归类：预处理 / 配准变换 / 拟合 / 量测 / 检测比对 / 检索 / 分割裁剪 / 特征显示。
+    /// 顺序敏感——更具体的关键字在前（如 dome_fit_base 先于 fit 命中）。
+    /// </summary>
+    private static readonly (string Match, string Icon, Color Accent, string Sub)[] Rules3D =
+    {
+        // 滤波降采样：体素下采样 + 点云滤波（FilterCloud 本身即滤波/降采样复合，两者同类）
+        ("voxel_downsample",      "🔻", Teal,   "滤波降采样"),
+        ("filter_cloud",          "🌫️", Blue,   "滤波降采样"),
+
+        // 配准变换：ICP 精配准 → 应用变换 → 点云变换 → 变换保存，完整工具链
+        ("manual_regist",         "🎯", Purple, "配准变换"),
+        ("apply_transform",       "🔄", Indigo, "配准变换"),
+        ("transform_cloud",       "🔄", Indigo, "配准变换"),
+        ("save_transform",        "💾", Indigo, "配准变换"),
+
+        // 拟合：圆/球/平面/圆柱几何拟合（含 bump 专用拟合）
+        ("circle_fit",            "⭕", Pink,   "拟合"),
+        ("fit_circle_2d",         "⭕", Pink,   "拟合"),
+        ("dome_fit",              "⛰️", Pink,   "拟合"),
+        ("fit_model",             "📐", Pink,   "拟合"),
+        ("region_plane",          "📐", Teal,   "拟合"),
+
+        // 量测：截面/通用度量/GD&T/厚度图/bump 报表
+        ("profile",               "📈", Green,  "量测"),
+        ("measure_cloud",         "📏", Green,  "量测"),
+        ("gdt",                   "📐", Orange, "量测"),
+        ("thickness_map",         "📏", Green,  "量测"),
+        ("bump_report",           "📋", Orange, "量测"),
+
+        // 检测比对：两云差异 / 体素变化
+        ("cloud_diff",            "🆚", Orange, "检测比对"),
+        ("change_detection",      "⚠️", Orange, "检测比对"),
+
+        // 检索：KdTree / Octree 各类查询
+        ("knn_search",            "🔍", Indigo, "检索"),
+        ("radius_search",         "🔍", Indigo, "检索"),
+        ("octree_box_search",     "🔍", Indigo, "检索"),
+        ("octree_voxel_search",   "🔍", Indigo, "检索"),
+
+        // 分割裁剪
+        ("segment_cloud",         "✂️", Teal,   "分割裁剪"),
+        ("extract_cloud",         "✂️", Teal,   "分割裁剪"),
+
+        // 特征显示：关键点检测 + 高度图（3D→2D 显示桥，用户常说的「显示」类）
+        ("detect_keypoints",      "🔎", Teal,   "特征显示"),
+        ("height_map",            "🗺️", Green,  "特征显示"),
     };
 
     /// <summary>按算子 Id 推导视觉元数据；未命中按 Category 回退。</summary>
     public static OpVisual For(NodeDef def)
     {
         var id = def.Id.ToLowerInvariant();
+
+        // 3D 点云走专用细分表（Group 隔离，绝不污染 2D/IO 的分类）
+        if (def.Group.Contains("3D"))
+            foreach (var r in Rules3D)
+                if (id.Contains(r.Match, StringComparison.OrdinalIgnoreCase))
+                    return new OpVisual(r.Icon, r.Accent, r.Sub);
+
         foreach (var r in Rules)
             if (id.Contains(r.Match, StringComparison.OrdinalIgnoreCase))
                 return new OpVisual(r.Icon, r.Accent, r.Sub);

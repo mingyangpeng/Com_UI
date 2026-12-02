@@ -5,24 +5,70 @@
   "OperatorGroup": "",
   "Nodes": [
     {
-      "Id": "8fc3e85b",
-      "Def": "source.cube",
+      "Id": "5a5147ca",
+      "Def": "source.cloud",
       "Title": null,
-      "X": -599.3881872669322,
-      "Y": -174.5928738942252,
-      "Width": 204,
+      "X": -588,
+      "Y": -246,
+      "Width": 190,
       "Scope": null,
       "Params": {
-        "size": 2,
-        "step": 0.02
+        "points": 12000
       }
     },
     {
-      "Id": "d59218b7",
+      "Id": "ad96b2a1",
+      "Def": "source.cloud",
+      "Title": null,
+      "X": -594,
+      "Y": -106,
+      "Width": 190,
+      "Scope": null,
+      "Params": {
+        "points": 12300
+      }
+    },
+    {
+      "Id": "20529966",
       "Def": "draw.3d",
       "Title": null,
-      "X": 8,
-      "Y": 8,
+      "X": -937.5799999999987,
+      "Y": -6.899999999999958,
+      "Width": 250,
+      "Scope": null,
+      "Params": {}
+    },
+    {
+      "Id": "19caa560",
+      "Def": "draw.3d",
+      "Title": null,
+      "X": -742.0699999999971,
+      "Y": -593.2499999999991,
+      "Width": 250,
+      "Scope": null,
+      "Params": {}
+    },
+    {
+      "Id": "4a704fc2",
+      "Def": "alg.point3d.manual_regist",
+      "Title": null,
+      "X": -297.14325874291035,
+      "Y": -436.4660576559538,
+      "Width": 258,
+      "Scope": null,
+      "Params": {
+        "strategy": 1,
+        "init_transform": "1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1",
+        "max_distance": 2,
+        "max_iteration": 60
+      }
+    },
+    {
+      "Id": "af7b903d",
+      "Def": "draw.3d",
+      "Title": null,
+      "X": -281.87757088846905,
+      "Y": -152.76396030245712,
       "Width": 250,
       "Scope": null,
       "Params": {}
@@ -30,9 +76,49 @@
   ],
   "Connections": [
     {
-      "From": "8fc3e85b",
+      "From": "5a5147ca",
       "FromPort": "\u70B9\u4E91",
-      "To": "d59218b7",
+      "To": "19caa560",
+      "ToPort": "\u8F93\u5165",
+      "Feedback": false,
+      "Bend": 0,
+      "Bend2": 0,
+      "Anchors": null
+    },
+    {
+      "From": "ad96b2a1",
+      "FromPort": "\u70B9\u4E91",
+      "To": "20529966",
+      "ToPort": "\u8F93\u5165",
+      "Feedback": false,
+      "Bend": 0,
+      "Bend2": 0,
+      "Anchors": null
+    },
+    {
+      "From": "5a5147ca",
+      "FromPort": "\u70B9\u4E91",
+      "To": "4a704fc2",
+      "ToPort": "\u6E90\u70B9\u4E91",
+      "Feedback": false,
+      "Bend": 0,
+      "Bend2": 0,
+      "Anchors": null
+    },
+    {
+      "From": "ad96b2a1",
+      "FromPort": "\u70B9\u4E91",
+      "To": "4a704fc2",
+      "ToPort": "\u76EE\u6807\u70B9\u4E91",
+      "Feedback": false,
+      "Bend": 0,
+      "Bend2": 0,
+      "Anchors": null
+    },
+    {
+      "From": "4a704fc2",
+      "FromPort": "\u914D\u51C6\u70B9\u4E91",
+      "To": "af7b903d",
       "ToPort": "\u8F93\u5165",
       "Feedback": false,
       "Bend": 0,

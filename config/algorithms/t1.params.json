@@ -2,7 +2,11 @@
   "isOperator": false,
   "group": "",
   "params": {
-    "8fc3e85b.size": 2,
-    "8fc3e85b.step": 0.02
+    "5a5147ca.points": 12000,
+    "ad96b2a1.points": 12300,
+    "4a704fc2.strategy": 1,
+    "4a704fc2.init_transform": "1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1",
+    "4a704fc2.max_distance": 2,
+    "4a704fc2.max_iteration": 60
   }
 }

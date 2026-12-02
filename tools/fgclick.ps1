@@ -35,7 +35,7 @@ public static class MouseSim {
     public static INPUTU Key(ushort vk, uint flags) {
         INPUTU i = new INPUTU(); i.type = 1; i.ki.wVk = vk; i.ki.dwFlags = flags; return i;
     }
-    public static void Send(params INPUTU[] inputs) { SendInput((uint)inputs.Length, inputs, Marshal.SizeOf(typeof(INPUTU))); }
+    public static uint Send(params INPUTU[] inputs) { return SendInput((uint)inputs.Length, inputs, Marshal.SizeOf(typeof(INPUTU))); }
 }
 "@
 

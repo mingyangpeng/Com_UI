@@ -9,6 +9,7 @@ using Avalonia.Input;
 using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Threading;
+using Avalonia.VisualTree;
 using ComUI.Sdk;
 using ComUI.Sdk.Ui;
 
@@ -39,7 +40,11 @@ public sealed class NodeLibraryView : UserControl, IDisposable, IPanelParamsProv
     public event Action<string, string>? OperatorDeleteRequested;
 
     private readonly HashSet<string> _collapsedGroups = new();
+    private readonly HashSet<string> _collapsedSubs = new();   // 二级子模块折叠（key = "组|子模块"）
     private string _filter = "";
+    private string _scope = "全部";                            // 大类并列 Tab：全部 / 2D / 3D / 流程 / 其它
+    private bool _collapseInitialized;                         // 首次构建默认全部折叠（无持久化时）
+    private readonly List<Border> _tabBorders = new();         // 大类 Tab 视觉刷新用
     private string? _selectedDefId;                            // 属性面板当前显示的算子 Id（单击行切换）
     /// <summary>算子参数覆盖（面板里编辑的值）：defId → 参数名 → 文本。加入画布时由宿主应用到新节点。</summary>
     public IReadOnlyDictionary<string, Dictionary<string, string>> ParamOverrides => _paramOverrides;
@@ -142,7 +147,8 @@ public sealed class NodeLibraryView : UserControl, IDisposable, IPanelParamsProv
         void UpdateFoldVisual()
         {
             var groups = NodeDefs.All.Select(d => d.Group).Distinct().ToList();
-            bool anyExpanded = groups.Any(g => !_collapsedGroups.Contains(g));
+            bool anyExpanded = groups.Any(g => !_collapsedGroups.Contains(g)) ||
+                               _collapsedSubs.Count < AllSubKeys().Count();
             foldBtn.Content = new TextBlock
             {
                 Text = anyExpanded ? "⊟" : "⊞",   // ⊟=收起全部, ⊞=展开全部
@@ -156,11 +162,21 @@ public sealed class NodeLibraryView : UserControl, IDisposable, IPanelParamsProv
         foldBtn.Click += (_, _) =>
         {
             var groups = NodeDefs.All.Select(d => d.Group).Distinct().ToList();
-            bool anyExpanded = groups.Any(g => !_collapsedGroups.Contains(g));
+            bool anyExpanded = groups.Any(g => !_collapsedGroups.Contains(g)) ||
+                               _collapsedSubs.Count < AllSubKeys().Count();
             if (anyExpanded)
+            {
+                // 收起全部：一级分组 + 二级子模块全折叠
                 foreach (var g in groups) _collapsedGroups.Add(g);
+                foreach (var k in AllSubKeys()) _collapsedSubs.Add(k);
+            }
             else
+            {
+                // 展开全部：一级分组 + 二级子模块全展开
                 _collapsedGroups.Clear();
+                _collapsedSubs.Clear();
+            }
+            SaveOrder();
             UpdateFoldVisual();
             Rebuild();
         };
@@ -171,15 +187,62 @@ public sealed class NodeLibraryView : UserControl, IDisposable, IPanelParamsProv
         foldBtn.SetValue(Grid.ColumnProperty, 1);
         topRow.Children.Add(foldBtn);
 
+        // 大类并列 Tab（全部 / 2D / 3D / 流程 / 其它）：一级维度横向铺开，点击只显示该大类，
+        // 省去在长列表里纵向翻找 2D / 3D 两个最大分组的滚动成本。
+        var tabSpec = new[]
+        {
+            ("全部", (Func<NodeDef, bool>)(_ => true)),
+            ("2D", (Func<NodeDef, bool>)(d => d.Group.Contains("2D"))),
+            ("3D", (Func<NodeDef, bool>)(d => d.Group.Contains("3D"))),
+            ("流程", (Func<NodeDef, bool>)(d => d.Group.Contains("流程") || d.Group.Contains("子流程"))),
+            ("其它", (Func<NodeDef, bool>)(d => !d.Group.Contains("2D") && !d.Group.Contains("3D") &&
+                                                  !d.Group.Contains("流程") && !d.Group.Contains("子流程"))),
+        };
+        var tabGrid = new Grid { ColumnDefinitions = new ColumnDefinitions("*,*,*,*,*"), Margin = new Thickness(10, 2, 10, 4) };
+        for (int i = 0; i < tabSpec.Length; i++)
+        {
+            var (label, _) = tabSpec[i];
+            var tab = new Border
+            {
+                Height = 24,
+                CornerRadius = new CornerRadius(6),
+                Background = Brushes.Transparent,
+                BorderBrush = Hairline,
+                BorderThickness = new Thickness(1),
+                Cursor = new Cursor(StandardCursorType.Hand),
+                Child = new TextBlock
+                {
+                    Text = label, FontSize = 11,
+                    Foreground = SubText,
+                    HorizontalAlignment = HorizontalAlignment.Center,
+                    VerticalAlignment = VerticalAlignment.Center,
+                },
+            };
+            var scope = label;
+            tab.PointerReleased += (_, e) =>
+            {
+                if (_scope == scope) return;
+                _scope = scope;
+                RefreshTabVisuals();
+                Rebuild();
+            };
+            tab.SetValue(Grid.ColumnProperty, i);
+            tabGrid.Children.Add(tab);
+            _tabBorders.Add(tab);
+        }
+        RefreshTabVisuals();
+
         var scroll = new ScrollViewer
         {
             VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
             Content = _listPanel,
         };
 
-        var root = new Grid { RowDefinitions = new RowDefinitions("Auto,*") };
+        var root = new Grid { RowDefinitions = new RowDefinitions("Auto,Auto,*") };
         root.Children.Add(topRow);
-        scroll.SetValue(Grid.RowProperty, 1);
+        tabGrid.SetValue(Grid.RowProperty, 1);
+        root.Children.Add(tabGrid);
+        scroll.SetValue(Grid.RowProperty, 2);
         root.Children.Add(scroll);
         Content = new Grid
         {
@@ -187,12 +250,13 @@ public sealed class NodeLibraryView : UserControl, IDisposable, IPanelParamsProv
         };
         RebuildList();
 
-        // 容器级指针状态机（栏目头排序）——capture 在本控件，命中表驱动
+        // 容器级指针状态机（栏目头排序）——按下分组取自事件源的 Tag（不依赖几何命中，
+        // 避免折叠 Rebuild 后新 header 尚未布局导致 TranslatePoint/Bounds 失效）。
         PointerPressed += (_, e) =>
         {
             if (!e.GetCurrentPoint(this).Properties.IsLeftButtonPressed) return;
             _pressPos = e.GetPosition(this);
-            _pressGroup = _filter.Length == 0 ? HitHeader(_pressPos)?.Key : null;   // 搜索过滤时禁用排序
+            _pressGroup = _filter.Length == 0 ? GroupFromSource(e.Source) : null;   // 搜索时禁用排序/折叠（命中项强制展开）
         };
         PointerMoved += (_, e) =>
         {
@@ -214,18 +278,21 @@ public sealed class NodeLibraryView : UserControl, IDisposable, IPanelParamsProv
             _dragGroup = null;
             _dropLine.IsVisible = false;
 
-            var pos = e.GetPosition(this);
             if (!wasDragging)
             {
-                // 原地点击栏目头 = 折叠/展开
-                if (pressGroup is not null && HitHeader(pos)?.Key == pressGroup)
+                // 原地点击栏目头 = 折叠/展开。释放分组同样取自事件源 Tag，与按下分组比对；
+                // 不再用几何 HitHeader(pos)——折叠 Rebuild 后新 header 未布局会让几何命中失效。
+                if (pressGroup is not null && GroupFromSource(e.Source) == pressGroup)
                 {
                     if (_collapsedGroups.Contains(pressGroup)) _collapsedGroups.Remove(pressGroup);
                     else _collapsedGroups.Add(pressGroup);
+                    SaveOrder();
                     Rebuild();
                 }
                 return;
             }
+
+            var pos = e.GetPosition(this);
 
             e.Pointer.Capture(null);
             // 栏目排序落位：相对顺序播种（未登记栏目补全）→ 移到目标前/后 → 持久化
@@ -269,6 +336,25 @@ public sealed class NodeLibraryView : UserControl, IDisposable, IPanelParamsProv
                     foreach (var el in order.EnumerateArray())
                         if (el.ValueKind == System.Text.Json.JsonValueKind.String && !string.IsNullOrWhiteSpace(el.GetString()))
                             _groupOrder.Add(el.GetString()!);
+                bool hasCollapseInfo = false;
+                if (root.TryGetProperty("CollapsedGroups", out var cg) && cg.ValueKind == System.Text.Json.JsonValueKind.Array)
+                {
+                    hasCollapseInfo = true;
+                    foreach (var el in cg.EnumerateArray())
+                        if (el.ValueKind == System.Text.Json.JsonValueKind.String) _collapsedGroups.Add(el.GetString()!);
+                }
+                if (root.TryGetProperty("CollapsedSubs", out var cs) && cs.ValueKind == System.Text.Json.JsonValueKind.Array)
+                {
+                    hasCollapseInfo = true;
+                    foreach (var el in cs.EnumerateArray())
+                        if (el.ValueKind == System.Text.Json.JsonValueKind.String) _collapsedSubs.Add(el.GetString()!);
+                }
+                if (root.TryGetProperty("Scope", out var sc) && sc.ValueKind == System.Text.Json.JsonValueKind.String &&
+                    sc.GetString() is { } scopeName && IsValidScope(scopeName))
+                    _scope = scopeName;
+                // 旧配置（仅有 Order）无折叠字段 → 仍需套默认值「首启全部折叠」；
+                // 新配置显式写了折叠字段（哪怕空数组=用户主动全展开）→ 尊重用户选择。
+                _collapseInitialized = hasCollapseInfo;
             }
         }
         catch { }   // 顺序文件损坏=回退注册顺序
@@ -283,11 +369,47 @@ public sealed class NodeLibraryView : UserControl, IDisposable, IPanelParamsProv
             var obj = new System.Text.Json.Nodes.JsonObject
             {
                 ["Order"] = new System.Text.Json.Nodes.JsonArray(_groupOrder.Select(n => (System.Text.Json.Nodes.JsonNode?)n).ToArray()),
+                ["CollapsedGroups"] = new System.Text.Json.Nodes.JsonArray(_collapsedGroups.OrderBy(n => n).Select(n => (System.Text.Json.Nodes.JsonNode?)n).ToArray()),
+                ["CollapsedSubs"] = new System.Text.Json.Nodes.JsonArray(_collapsedSubs.OrderBy(n => n).Select(n => (System.Text.Json.Nodes.JsonNode?)n).ToArray()),
+                ["Scope"] = _scope,
             };
             File.WriteAllText(_orderPath, obj.ToJsonString(new System.Text.Json.JsonSerializerOptions { WriteIndented = true }));
         }
         catch { }   // 保存失败只影响下次启动的顺序
     }
+
+    // ==================== 大类 Tab / 折叠键 ====================
+
+    private static readonly string[] Scopes = { "全部", "2D", "3D", "流程", "其它" };
+    private static bool IsValidScope(string s) => Scopes.Contains(s);
+
+    private static bool InScope(NodeDef d, string scope) => scope switch
+    {
+        "2D" => d.Group.Contains("2D"),
+        "3D" => d.Group.Contains("3D"),
+        "流程" => d.Group.Contains("流程") || d.Group.Contains("子流程"),
+        "其它" => !d.Group.Contains("2D") && !d.Group.Contains("3D") &&
+                  !d.Group.Contains("流程") && !d.Group.Contains("子流程"),
+        _ => true,
+    };
+
+    private void RefreshTabVisuals()
+    {
+        for (int i = 0; i < _tabBorders.Count && i < Scopes.Length; i++)
+        {
+            bool active = Scopes[i] == _scope;
+            var tab = _tabBorders[i];
+            tab.Background = active ? new SolidColorBrush(Color.FromArgb(0x38, 0x0A, 0x84, 0xFF)) : Brushes.Transparent;
+            tab.BorderBrush = active ? SelectBlue : Hairline;
+            if (tab.Child is TextBlock t) t.Foreground = active ? Brushes.White : SubText;
+        }
+    }
+
+    private static string SubKey(string group, string sub) => group + "|" + sub;
+
+    /// <summary>全算子当前推导出的二级子模块键集合（折叠全部按钮用）。</summary>
+    private static IEnumerable<string> AllSubKeys() =>
+        NodeDefs.All.Select(d => SubKey(d.Group, OperatorGlyphs.For(d).Sub)).Distinct();
 
     /// <summary>指针下的栏目头（exclude=拖拽来源栏目）。</summary>
     private KeyValuePair<string, Border>? HitHeader(Point pos, string? exclude = null)
@@ -328,41 +450,52 @@ public sealed class NodeLibraryView : UserControl, IDisposable, IPanelParamsProv
         _headerIndex.Clear();
         _selectedCard = null;
 
-        // ===== 算子分组：栏目按拖拽顺序（未登记的新栏目按注册顺序续后），过滤搜索词 =====
-        var groups = NodeDefs.All.GroupBy(d => d.Group).ToList();
+        // ===== 算子分组：搜索时跨全部大类（不受 Tab 局限），否则按 Tab 过滤；再按拖拽顺序排栏目 =====
+        bool searching = _filter.Length > 0;
+        var scoped = (searching ? NodeDefs.All : NodeDefs.All.Where(d => InScope(d, _scope))).ToList();
+        var groups = scoped.GroupBy(d => d.Group).ToList();
+
+        // 首次构建且没有历史配置：默认折叠全部一级栏目——列表初始只有 4~5 行分组头，
+        // 找算子靠 Tab + 搜索/点开分组，不再一进来就被 105 张卡片淹没。
+        if (!_collapseInitialized)
+        {
+            foreach (var g in NodeDefs.All.GroupBy(d => d.Group)) _collapsedGroups.Add(g.Key);
+            foreach (var k in AllSubKeys()) _collapsedSubs.Add(k);
+            _collapseInitialized = true;
+        }
+
         var ordered = _groupOrder.Where(n => groups.Any(g => g.Key == n))
                                  .Select(n => groups.First(g => g.Key == n))
                                  .Concat(groups.Where(g => !_groupOrder.Contains(g.Key)));
 
+        // 搜索时强制展开命中项（折叠状态不改，清空搜索后恢复原折叠视图）
         foreach (var group in ordered)
         {
             var defs = group.Where(MatchFilter).ToList();
             if (defs.Count == 0) continue;
 
-            bool expanded = !_collapsedGroups.Contains(group.Key);
+            bool expanded = searching || !_collapsedGroups.Contains(group.Key);
             var header = GroupHeader(group.Key, defs.Count, expanded);
             _headerIndex[group.Key] = header;
             _listPanel.Children.Add(header);
 
             if (!expanded) continue;
 
-            // 二级子模块：按 OperatorGlyphs 推导的 Sub 分组，注册顺序续排
+            // 二级子模块：纵向折叠标题（▸/▾），点标题单独展开/收起；搜索态强制展开命中项。
             var subGroups = defs.Select(d => (Def: d, Vis: OperatorGlyphs.For(d)))
                                 .GroupBy(x => x.Vis.Sub).ToList();
             foreach (var sub in subGroups)
             {
-                // 搜索结果里若该组只有 1 项且子模块标题冗余，仅 1 个二级分组时省略标题
-                if (subGroups.Count > 1)
-                    _listPanel.Children.Add(SubHeader(sub.Key, sub.Count()));
+                var subKey = SubKey(group.Key, sub.Key);
+                // 仅 1 个二级子模块时不渲染标题（省一行），也就没有可点击的展开入口，
+                // 因此必须强制展开，否则该组（如「输出预览」只有 draw.2d/draw.3d）展开一级后一片空白。
+                bool subExpanded = searching || subGroups.Count == 1 || !_collapsedSubs.Contains(subKey);
 
-                var grid = new WrapPanel
-                {
-                    Orientation = Orientation.Horizontal,
-                    Margin = new Thickness(8, subGroups.Count > 1 ? 2 : 5, 8, 8),
-                };
-                foreach (var x in sub)
-                    grid.Children.Add(OperatorCard(x.Def, x.Vis));
-                _listPanel.Children.Add(grid);
+                if (subGroups.Count > 1)
+                    _listPanel.Children.Add(SubHeader(sub.Key, sub.Count(), subExpanded, subKey));
+                if (!subExpanded) continue;
+
+                AddCardGrid(_listPanel, sub, subGroups.Count > 1);
             }
         }
 
@@ -379,7 +512,9 @@ public sealed class NodeLibraryView : UserControl, IDisposable, IPanelParamsProv
     private bool MatchFilter(NodeDef def) =>
         _filter.Length == 0 ||
         def.Name.Contains(_filter, StringComparison.OrdinalIgnoreCase) ||
-        def.Group.Contains(_filter, StringComparison.OrdinalIgnoreCase);
+        def.Id.Contains(_filter, StringComparison.OrdinalIgnoreCase) ||
+        def.Group.Contains(_filter, StringComparison.OrdinalIgnoreCase) ||
+        OperatorGlyphs.For(def).Sub.Contains(_filter, StringComparison.OrdinalIgnoreCase);
 
     private bool MatchFilter(string name) =>
         _filter.Length == 0 || name.Contains(_filter, StringComparison.OrdinalIgnoreCase);
@@ -441,51 +576,98 @@ public sealed class NodeLibraryView : UserControl, IDisposable, IPanelParamsProv
             CornerRadius = new CornerRadius(7),
             Cursor = new Cursor(StandardCursorType.Hand),
             Child = grid,
+            Tag = name,   // 事件源向上查找分组名用（替代几何命中；折叠 Rebuild 后依然可靠）
         };
         ToolTip.SetTip(header, "按住拖动可排序栏目；点击折叠/展开");
         return header;
     }
 
-    /// <summary>二级子模块标题：细体灰字 + 左侧短线，轻量不抢分组头视觉。</summary>
-    private Border SubHeader(string name, int count)
+    /// <summary>
+    /// 从指针事件源沿可视树向上找一级分组头（Border.Tag = 组名）。
+    /// 用事件源而非坐标命中：折叠触发 Rebuild 后新 header 的 Bounds/TranslatePoint 可能尚未布局完成。
+    /// 卡片/二级标题/其它区域没有 Tag，返回 null。
+    /// </summary>
+    private static string? GroupFromSource(object? source)
+    {
+        Visual? v = source as Visual;
+        while (v is not null)
+        {
+            if (v is Border b && b.Tag is string s && !string.IsNullOrEmpty(s)) return s;
+            v = v.GetVisualParent();
+        }
+        return null;
+    }
+
+    /// <summary>二级子模块标题：可点击折叠。折叠态 ▸ / 展开态 ▾ + 左侧短线 + 计数。</summary>
+    private Border SubHeader(string name, int count, bool expanded, string subKey)
     {
         var bar = new Border
         {
-            Width = 2, Height = 11,
-            Background = new SolidColorBrush(Color.FromRgb(0x0A, 0x84, 0xFF)),
+            Width = 2, Height = 10,
+            Background = new SolidColorBrush(Color.FromArgb(expanded ? (byte)0xFF : (byte)0x66, 0x0A, 0x84, 0xFF)),
             CornerRadius = new CornerRadius(1),
-            Margin = new Thickness(0, 0, 6, 0),
+            Margin = new Thickness(0, 0, 5, 0),
             VerticalAlignment = VerticalAlignment.Center,
+        };
+        var arrow = new TextBlock
+        {
+            Text = expanded ? "▾" : "▸",
+            FontSize = 9,
+            Foreground = Dim,
+            VerticalAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(0, 0, 4, 0),
         };
         var label = new TextBlock
         {
             Text = name,
-            FontSize = 11,
-            FontWeight = FontWeight.SemiBold,
-            Foreground = SubText,
+            FontSize = 10.5,
+            Foreground = expanded ? new SolidColorBrush(Color.FromRgb(0xC8, 0xC8, 0xCE)) : SubText,
             VerticalAlignment = VerticalAlignment.Center,
         };
         var num = new TextBlock
         {
             Text = count.ToString(),
-            FontSize = 10,
+            FontSize = 9.5,
             Foreground = Hint,
             VerticalAlignment = VerticalAlignment.Center,
-            Margin = new Thickness(6, 0, 0, 0),
+            Margin = new Thickness(5, 0, 0, 0),
         };
-        var grid = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,Auto,Auto,*") };
+        var grid = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,Auto,Auto,Auto,*") };
         grid.Children.Add(bar);
-        label.SetValue(Grid.ColumnProperty, 1);
+        arrow.SetValue(Grid.ColumnProperty, 1);
+        grid.Children.Add(arrow);
+        label.SetValue(Grid.ColumnProperty, 2);
         grid.Children.Add(label);
-        num.SetValue(Grid.ColumnProperty, 2);
+        num.SetValue(Grid.ColumnProperty, 3);
         grid.Children.Add(num);
-        return new Border
+        var header = new Border
         {
             Child = grid,
-            Height = 18,
-            Margin = new Thickness(13, 6, 13, 0),
-            Padding = new Thickness(2, 0, 0, 0),
+            Height = 20,
+            Margin = new Thickness(10, 2, 10, 0),
+            Padding = new Thickness(4, 0, 0, 0),
+            CornerRadius = new CornerRadius(5),
+            Cursor = new Cursor(StandardCursorType.Hand),
         };
+        header.PointerReleased += (_, _) =>
+        {
+            // 搜索态下不响应折叠（此时强制全展开，避免视觉与状态不一致）
+            if (_filter.Length > 0) return;
+            if (_collapsedSubs.Contains(subKey)) _collapsedSubs.Remove(subKey);
+            else _collapsedSubs.Add(subKey);
+            SaveOrder();
+            Rebuild();
+        };
+        ToolTip.SetTip(header, "点击折叠/展开此子模块");
+        return header;
+    }
+
+    /// <summary>把一个子模块分组的算子铺成卡片网格。</summary>
+    private void AddCardGrid(Panel host, IGrouping<string, (NodeDef Def, OpVisual Vis)> sub, bool compact)
+    {
+        var grid = new WrapPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(6, 2, 6, 5) };
+        foreach (var x in sub) grid.Children.Add(OperatorCard(x.Def, x.Vis));
+        host.Children.Add(grid);
     }
 
     // ==================== 算子条目 ====================
@@ -735,14 +917,15 @@ public sealed class NodeLibraryView : UserControl, IDisposable, IPanelParamsProv
     }
 
     /// <summary>
-    /// 算子卡片：竖向图标视图（macOS Launchpad 风格）——图标在上、完整名称在下（两行内）。
-    /// 紧凑 54×56，图标 18×18、名称 FontSize=9 允许换行完整显示，算子 Id 在 ToolTip。
+    /// 算子卡片：紧凑图标视图——图标在上、名称在下（两行内）。
+    /// 42×48（原 54×56）：侧边栏宽 219px 可容纳 4 列（原 3 列），单列高度 -8px；
+    /// 名称 FontSize=9 仍可完整换行显示，算子 Id 在 ToolTip。
     /// </summary>
     private Border MakeCard(OpVisual vis, string text)
     {
         var iconBox = new Border
         {
-            Width = 18, Height = 18,
+            Width = 17, Height = 17,
             CornerRadius = new CornerRadius(5),
             Background = new SolidColorBrush(Color.FromArgb(0x2E, vis.Accent.R, vis.Accent.G, vis.Accent.B)),
             Child = new Viewbox { Width = 12, Height = 12, Stretch = Stretch.Uniform, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center,
@@ -759,13 +942,13 @@ public sealed class NodeLibraryView : UserControl, IDisposable, IPanelParamsProv
             TextAlignment = TextAlignment.Center,
             TextWrapping = TextWrapping.Wrap,
             MaxLines = 2,
-            LineHeight = 11,
+            LineHeight = 10.5,
             TextTrimming = TextTrimming.CharacterEllipsis,
         };
         var content = new StackPanel
         {
             Orientation = Orientation.Vertical,
-            Spacing = 3,
+            Spacing = 2,
             HorizontalAlignment = HorizontalAlignment.Center,
             VerticalAlignment = VerticalAlignment.Center,
             Children = { iconBox, label },
@@ -773,14 +956,14 @@ public sealed class NodeLibraryView : UserControl, IDisposable, IPanelParamsProv
 
         return new Border
         {
-            Width = 54,
-            Height = 56,
+            Width = 42,
+            Height = 48,
             Background = CardBg,
             BorderBrush = Hairline,
             BorderThickness = new Thickness(1),
-            Padding = new Thickness(2, 4, 2, 3),
-            Margin = new Thickness(1.5),
-            CornerRadius = new CornerRadius(8),
+            Padding = new Thickness(1, 3, 1, 2),
+            Margin = new Thickness(1),
+            CornerRadius = new CornerRadius(7),
             Cursor = new Cursor(StandardCursorType.Hand),
             Child = content,
         };
