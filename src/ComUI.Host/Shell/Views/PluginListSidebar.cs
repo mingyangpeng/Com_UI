@@ -168,7 +168,7 @@ public sealed class PluginListSidebar : UserControl
             {
                 if (!workbenchHeaderShown) { AddHeader("工作台"); workbenchHeaderShown = true; }
             }
-            else AddHeader($"{plugin.Name}  v{plugin.Version}");
+            else AddHeader(plugin.Name);
 
             foreach (var panel in docPanels)
             {
