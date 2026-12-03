@@ -27,6 +27,14 @@
     method   = 紧随标注之后的导出函数名
     file     = 可选；缺省由 id 推导（alg.xxx.yyy -> xxx_yyy.node.json）
 
+标注布局（自动识别，优先新版）
+--------------------------------
+  新版 alg（src/CMakeLists.txt 架构）：标注写在 src/<模块>/include/<模块>_api.h，
+    每个标注自带 "method" 字段；允许多个节点共用同一 method（如 load_cloud / load_mesh）。
+    assembly 由头文件前缀推导（Image2DAlg_api.h -> Image2DAlg.dll）。
+  旧版 alg（根目录 CMakeLists.txt + integration/comui）：标注写在 *_comui.cpp 的导出函数上方，
+    method 由紧随标注的导出函数推导。backfill 仅适用于旧版布局。
+
 子命令
 ------
     backfill  从现有 *.node.json 反向注入标注到 cpp（迁移用；已有标注默认跳过）
@@ -53,9 +61,24 @@ ALG_ROOT = os.path.join(PROJECT_ROOT, "comdll", "algo", "alg")
 # node.json 生成/部署目录：与顶层 CMakeLists.txt 同级的 output/（编译 DLL + 第三方 DLL 也部署在此，
 # C# 宿主从这里同时读 node.json 与 DLL；已被 alg/.gitignore 忽略，不入库）
 ALG_DIR = os.path.join(ALG_ROOT, "output")
-# 标注源：子仓库 integration/comui 的 *_comui.cpp（带 @comui-node 标注，随源码提交）
+# 标注源（自动识别）：
+#   新版 = src/<模块>/include/*_api.h（标注自带 method）
+#   旧版 = integration/comui/*_comui.cpp（method 由紧随的导出函数推导）
 CPP_DIR = os.path.join(ALG_ROOT, "integration", "comui")
 CPP_FILES = ["Image2DAlg_comui.cpp", "Point3DAlg_comui.cpp", "BusinessAlg_comui.cpp"]
+
+
+def annotation_sources():
+    """返回 (绝对路径, 显示名, 是否新版头文件) 列表；新版优先，旧版仅作兼容。"""
+    headers = []
+    pattern = os.path.join(ALG_ROOT, "src", "*", "include", "*_api.h")
+    for path in sorted(glob.glob(pattern)):
+        if BEGIN in read_text(path)[0]:
+            headers.append((path, os.path.basename(path), True))
+    if headers:
+        return headers
+    return [(os.path.join(CPP_DIR, cpp), cpp, False) for cpp in CPP_FILES
+            if os.path.exists(os.path.join(CPP_DIR, cpp))]
 
 BEGIN = "// @comui-node-begin"
 END = "// @comui-node-end"
@@ -164,7 +187,14 @@ def default_file(node_id):
 
 
 def assembly_of(cpp_name):
-    base = cpp_name[:-len("_comui.cpp")] if cpp_name.endswith("_comui.cpp") else os.path.splitext(cpp_name)[0]
+    """<模块>_comui.cpp / <模块>_api.h / <模块>.cpp 均映射到 <模块>.dll。"""
+    base = os.path.basename(cpp_name).replace("\\", "/")
+    for suffix in ("_comui.cpp", "_api.h"):
+        if base.endswith(suffix):
+            base = base[:-len(suffix)]
+            break
+    else:
+        base = os.path.splitext(base)[0]
     return base + ".dll"
 
 
@@ -180,11 +210,12 @@ def iter_exports(text):
 
 # ----------------------------- 标注解析 -----------------------------
 
-def parse_annotations(text, cpp_name):
+def parse_annotations(text, cpp_name, is_header=False):
     """
     返回 (annotations, exported)：
-      annotations: method -> {"meta": {...}, "line": int, "file": str}
-      exported:    method -> line_no
+      annotations: key -> {"meta": {...}, "line": int, "file": str, "method": str}
+                   旧版 key=method（唯一）；新版 key=method#file（允许多节点共入口）
+      exported:    method -> line_no（仅旧版 *_comui.cpp 的 AlgoCInput/Output 签名算子）
     """
     exported = {m: ln for m, _, ln in iter_exports(text) if m not in IGNORE_FUNCS}
     exports_pos = [(m, p) for m, p, _ in iter_exports(text)]
@@ -216,34 +247,37 @@ def parse_annotations(text, cpp_name):
             pos = e + len(END)
             continue
 
-        # 绑定到标注之后最近的导出函数（距离上限 40 行）
-        tail = text[e + len(END):]
-        method = None
-        for m, p in exports_pos:
-            if p > e:
-                gap_lines = text.count("\n", e, p)
-                if gap_lines <= 40:
-                    method = m
-                break
-        if method is None:
+        # 新版头文件标注自带 method；旧版 cpp 标注绑定到紧随其后的导出函数（40 行内）
+        method = str(meta.get("method") or "").strip()
+        if not method:
+            for m, p in exports_pos:
+                if p > e:
+                    gap_lines = text.count("\n", e, p)
+                    if gap_lines <= 40:
+                        method = m
+                    break
+        if not method:
             print(f"[ERROR] {cpp_name} 标注未绑定到导出函数 (line {text.count(chr(10),0,b)+1})", file=sys.stderr)
             pos = e + len(END)
             continue
 
         node_id = (meta.get("node") or {}).get("id", "")
         fname = meta.get("file") or default_file(node_id)
-        annotations[method] = {
+        key = f"{method}#{fname}" if is_header else method
+        annotations[key] = {
             "meta": meta,
             "line": text.count("\n", 0, b) + 1,
             "file": fname,
             "cpp": cpp_name,
+            "method": method,
         }
         pos = e + len(END)
     return annotations, exported
 
 
-def build_descriptor(anno, method):
+def build_descriptor(anno, method=None):
     """按固定字段顺序组装与现有 node.json 同构的对象。"""
+    method = method or anno["method"]
     meta = anno["meta"]
     return {
         "node": {
@@ -264,23 +298,24 @@ def build_descriptor(anno, method):
 
 
 def load_all_annotations():
-    """扫描 3 个 cpp，返回 method -> anno，以及每个 cpp 的原始文本信息。"""
+    """扫描标注源（新版头文件优先，旧版 cpp 兼容），返回 key -> anno 与源文件信息。"""
     all_anno = {}
     files = {}
-    for cpp in CPP_FILES:
-        path = os.path.join(CPP_DIR, cpp)
+    for path, name, is_header in annotation_sources():
         text, bom, crlf = read_text(path)
-        annos, exported = parse_annotations(text, cpp)
+        annos, exported = parse_annotations(text, name, is_header)
         all_anno.update(annos)
-        files[cpp] = {"text": text, "bom": bom, "crlf": crlf, "annos": annos, "exported": exported}
+        files[name] = {"text": text, "bom": bom, "crlf": crlf,
+                       "annos": annos, "exported": exported, "path": path, "header": is_header}
     return all_anno, files
 
 
-def load_disk_descriptors():
+def load_disk_descriptors(by_file=False):
     out = {}
     for f in glob.glob(os.path.join(ALG_DIR, "*.node.json")):
         j = json.loads(open(f, "rb").read().decode("utf-8-sig"))
-        out[j.get("method", "")] = {"file": os.path.basename(f), "json": j}
+        key = os.path.basename(f) if by_file else j.get("method", "")
+        out[key] = {"file": os.path.basename(f), "json": j}
     return out
 
 
@@ -300,32 +335,34 @@ def cmd_gen(args):
         print("[ERROR] output 目录未发现任何 DLL 导出；请先编译 alg（build_alg.py build）。")
         return 2
     valid, ghosts = {}, []
-    for method, anno in sorted(annos.items()):
+    for key, anno in sorted(annos.items()):
+        method = anno["method"]
         asm = assembly_of(anno["cpp"])
         exports = per_dll.get(asm, set())
         if method in exports:
-            valid[method] = anno
+            valid[key] = anno
         else:
             ghosts.append((method, anno, asm, method in dll_methods))
     for method, anno, asm, elsewhere in ghosts:
-        hint = "（同名导出在其它 DLL，检查 cpp 与 assembly 是否错配）" if elsewhere else "（DLL 未导出该入口）"
+        hint = "（同名导出在其它 DLL，检查头文件与 assembly 是否错配）" if elsewhere else "（DLL 未导出该入口）"
         print(f"[SKIP-GHOST] {anno['file']}: {method} 不在 {asm} 导出表{hint}")
     if ghosts and args.verbose:
         pass
 
-    # 清理 output 里不再有效的旧 node.json（幽灵/失效声明）
+    # 清理 output 里不再有效的旧 node.json（幽灵 / 标注已删除的失效声明）
     removed = []
     if args.write:
+        valid_files = {anno["file"] for anno in valid.values()}
         for f in glob.glob(os.path.join(ALG_DIR, "*.node.json")):
-            j = json.loads(open(f, "rb").read().decode("utf-8-sig"))
-            if j.get("method", "") not in dll_methods:
+            if os.path.basename(f) not in valid_files:
                 os.remove(f)
                 removed.append(os.path.basename(f))
         for r in removed:
-            print(f"[REMOVE ] 幽灵声明 {r}（DLL 无此导出）")
+            print(f"[REMOVE ] 失效声明 {r}（标注已移除或 DLL 无此导出）")
 
     changed, same = 0, 0
-    for method, anno in sorted(valid.items()):
+    for key, anno in sorted(valid.items()):
+        method = anno["method"]
         target = os.path.join(ALG_DIR, anno["file"])
         new_text = json_dumps(build_descriptor(anno, method)) + "\n"
         if os.path.exists(target):
@@ -348,18 +385,22 @@ def cmd_gen(args):
 
 def cmd_check(args):
     annos, files = load_all_annotations()
-    disk = load_disk_descriptors()
+    disk = load_disk_descriptors(by_file=True)
     errors = []
     warns = []
 
-    # 1) 导出函数必须都有标注
-    for cpp, info in files.items():
+    # 1) 旧版 cpp：导出函数必须都有标注（新版头文件无集成层入口，跳过）
+    for src_name, info in files.items():
+        if info.get("header"):
+            continue
         for method in info["exported"]:
             if method not in annos:
-                errors.append(f"{cpp}: 导出函数 {method} 无 @comui-node 标注")
+                errors.append(f"{src_name}: 导出函数 {method} 无 @comui-node 标注")
 
     # 2) 标注 ↔ 磁盘 node.json 一致性
-    for method, anno in sorted(annos.items()):
+    anno_files = {anno["file"] for anno in annos.values()}
+    for key, anno in sorted(annos.items()):
+        method = anno["method"]
         target = os.path.join(ALG_DIR, anno["file"])
         if not os.path.exists(target):
             errors.append(f"{anno['file']}: 标注存在但 node.json 缺失 ({method})")
@@ -370,24 +411,23 @@ def cmd_check(args):
             for k in expect:
                 if j.get(k) != expect[k]:
                     errors.append(f"{anno['file']}: 字段 {k} 与标注不一致 (method={method})")
-        if disk.get(method, {}).get("file") != anno["file"]:
-            errors.append(f"{anno['file']}: method={method} 与磁盘索引冲突")
 
     # 3) 磁盘 node.json 必须都有标注
-    for method, d in disk.items():
-        if method not in annos:
-            warns.append(f"{d['file']}: node.json 存在但 cpp 无标注 (method={method})")
+    for fname, d in disk.items():
+        if fname not in anno_files:
+            warns.append(f"{fname}: node.json 存在但标注源无声明 (method={d['json'].get('method', '')})")
 
     # 3b) 硬闸门：磁盘 node.json 的 method 必须真实存在于 DLL 导出表
     #     （算子"不起作用"的头号原因：声明了但 DLL 无入口）
     per_dll, dll_methods = load_dll_exports()
     if dll_methods:
-        for method, d in disk.items():
+        for fname, d in disk.items():
+            method = d["json"].get("method", "")
             asm = d["json"].get("assembly", "")
             exports = per_dll.get(asm, set())
             if method not in exports:
                 where = "其它 DLL" if method in dll_methods else "任何 DLL 都没有"
-                errors.append(f"{d['file']}: 幽灵声明——method={method} 不在 {asm} 导出表（{where}）")
+                errors.append(f"{fname}: 幽灵声明——method={method} 不在 {asm} 导出表（{where}）")
     else:
         warns.append("output 无 DLL 导出，跳过导出表核对（先编译 alg）")
 
@@ -404,10 +444,10 @@ def cmd_check(args):
     # 5) 参数绑定宽松检查（可选）
     if args.params:
         for cpp, info in files.items():
-            for method, anno in annos.items():
+            for key, anno in annos.items():
                 if anno["cpp"] != cpp:
                     continue
-                need = analyze_read_params(info["text"], method)
+                need = analyze_read_params(info["text"], anno["method"])
                 provided = params_kinds(anno["meta"].get("params", []))
                 if need and need != provided:
                     warns.append(f"{anno['file']}: 参数 kind 数量可疑 C++读={need} vs JSON声明={provided}"
@@ -482,7 +522,10 @@ def analyze_read_params(text, method):
 
 
 def cmd_backfill(args):
-    """从现有 node.json 反向注入标注到 cpp。幂等：已有标注默认跳过。"""
+    """从现有 node.json 反向注入标注到 cpp。幂等：已有标注默认跳过（仅旧版布局）。"""
+    if not any(os.path.exists(os.path.join(CPP_DIR, cpp)) for cpp in CPP_FILES):
+        print("[ERROR] 当前 alg 不含 integration/comui/*_comui.cpp；新版标注直接在 src/**/*_api.h 维护，无需 backfill。")
+        return 2
     disk = load_disk_descriptors()
     # method -> cpp 归属（按 method 前缀）
     prefix_cpp = {

@@ -4,21 +4,20 @@
 sync_alg.py —— 维护「cpp 标注 ↔ alg/output node.json」一致性（薄封装 gen_node_json.py）。
 
 目录契约（C# + alg，无 AlgProject 中间层）：
-  comdll/algo/alg                     = git submodule，自包含：源码（src/ + integration/comui
-                                        的 *_comui.cpp 带 @comui-node 标注）+ thrid/。
-                                        标注是 node.json 的单一事实源，随源码提交进子仓库。
-  comdll/algo/alg/output              = 部署目录（与顶层 CMakeLists.txt 同级，alg/.gitignore 忽略）：
-                                        node.json（本脚本从标注生成）+ 编译 DLL + 第三方 DLL
-                                        （build_alg.py deploy 部署）。C# 宿主从这里读。
-  子仓库自带的 integration/comui/*.node.json 仅作参考，不直接使用。
+  comdll/algo/alg                     = git submodule。当前上游架构：源码在 src/，
+                                        @comui-node 标注写在 src/<模块>/include/*_api.h
+                                        （每个标注自带 method，允许多节点共用一个入口）。
+                                        旧架构 integration/comui/*_comui.cpp 仅作兼容。
+  comdll/algo/alg/output              = 部署目录（alg/.gitignore 忽略）：node.json（本脚本
+                                        从标注生成）+ 编译 DLL + 第三方 DLL。C# 宿主从这里读。
 
 历史说明：旧架构有 comdll/algo/AlgProject 运行时目录（源码快照 + 本地标注），已于 2026-12-01
 废弃——标注已迁回子仓库 cpp，node.json 直接生成到 alg/output，源码不再需要本地副本。
 
 职责：
-  1. 从子仓库 cpp 的 @comui-node 标注重新生成 node.json 到 alg/output（gen --write）。
-  2. 一致性校验（check）：标注 ↔ node.json ↔ source.files 引用存在性。
-  若 alg 上游新增了导出函数而无标注，check 会报"导出函数无标注"，提示人工在 cpp 补标注。
+  1. 从子仓库标注头文件（新版）或 cpp（旧版）重新生成 node.json 到 alg/output（gen --write）。
+  2. 一致性校验（check）：标注 ↔ node.json ↔ source.files 引用存在性 ↔ DLL 导出表。
+  新增算子需在 src/<模块>/include/<模块>_api.h 补 @comui-node 标注后重跑 sync。
 
 用法：
   python tools/sync_alg.py init                   # 首次初始化 submodule（浅克隆 + 稀疏检出）
@@ -28,7 +27,7 @@ sync_alg.py —— 维护「cpp 标注 ↔ alg/output node.json」一致性（�
 
 注意：
   - init 封装了「先 no-checkout 注册 → 设稀疏检出 → 再 checkout」的顺序；
-    直接 git submodule update --init 会 checkout 全部文件（含 thrid/ 2 万个），慢但也能用。
+    直接 git submodule update --init 会 checkout 全部文件（含 third/ 2 万个），慢但也能用。
   - 若本机需要代理，init 前先设置 git 全局代理；或 init 后手动给 submodule 配 http.proxy。"""
 import argparse
 import os
@@ -48,13 +47,14 @@ def run_gen(subcmd, extra=()):
 
 
 def do_init():
-    """初始化 submodule：no-checkout 注册 → 稀疏检出 → checkout，避免下载 thrid/ 2 万文件。"""
+    """初始化 submodule：no-checkout 注册 → 稀疏检出 → checkout，避免下载 third/ 2 万文件。"""
     cmds = [
         ["git", "submodule", "init", "comdll/algo/alg"],
         ["git", "-C", SUBMODULE, "config", "remote.origin.promisor", "true"],
         ["git", "-C", SUBMODULE, "config", "remote.origin.partialclonefilter", "blob:none"],
         ["git", "-C", SUBMODULE, "sparse-checkout", "init", "--cone"],
-        ["git", "-C", SUBMODULE, "sparse-checkout", "set", "src", "integration/comui", "tests", "thrid"],
+        ["git", "-C", SUBMODULE, "sparse-checkout", "set", "src", "docs", "scripts", "example",
+         "third/nlohmann_json"],
         ["git", "-C", SUBMODULE, "checkout", "main"],
     ]
     for cmd in cmds:
@@ -64,7 +64,7 @@ def do_init():
             print("✗ 命令失败，init 中止。若 submodule 目录已存在但内容不对，"
                   "可先 git submodule deinit -f comdll/algo/alg 后重试。")
             return r.returncode
-    print("\n✓ submodule 初始化完成（src/ + integration/comui/ + tests/ + thrid/）。")
+    print("\n✓ submodule 初始化完成（src/ + docs/ + scripts/ + example/ + third/nlohmann_json）。")
     return 0
 
 

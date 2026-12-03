@@ -47,7 +47,8 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from gen_node_json import load_all_annotations, assembly_of
 _annos, _ = load_all_annotations()
 src = {}
-for _method, _anno in _annos.items():
+for _key, _anno in _annos.items():
+    _method = _anno.get('method', _key)   # 新版头文件标注显式声明 method（同入口可对应多节点）
     _nid = (_anno['meta'].get('node') or {}).get('id', '')
     if _nid:
         src[_nid] = (_anno['cpp'], assembly_of(_anno['cpp']), _method)
